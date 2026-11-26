@@ -15,7 +15,7 @@ import {
   phaseOfManagerStatus,
   registeredServerToView
 } from "../lib/mcp/manager-model.js";
-import { mcpListResultSchema } from "../lib/mcp/wire.js";
+import { mcpListResultSchema, mcpMigrateResultSchema } from "../lib/mcp/wire.js";
 
 let passed = 0;
 function pass(name) {
@@ -347,9 +347,8 @@ try {
   );
   pass("cross-source duplicate names and read-only plugin servers are protected");
 
-  // 3c. manager 创建、编辑、改名（保留密钥）、开关、原文编辑、probe、restart、删除
+  // 3c. manager 默认创建（不传 targetSource 也统一写入官方 manager）、编辑、改名（保留密钥）、开关、原文编辑、probe、restart、删除
   const created = await gw.save({
-    targetSource: "manager",
     input: {
       serverName: "figma",
       transport: "streamable-http",
@@ -465,8 +464,50 @@ try {
     true,
     "迁移失败时不得删掉原 client 行"
   );
+
+  // 3f. 批量一键迁移（action: "all-to-manager"）：可迁条目全部迁入并删除旧行，!!js 条目安全保留并报告失败原因
+  await gw.save({
+    targetSource: "client",
+    input: { serverName: "legacy-a", transport: "stdio", command: "npx", args: ["-y", "@test/a"] },
+    enabled: true
+  });
+  await gw.save({
+    targetSource: "client",
+    input: { serverName: "legacy-b", transport: "streamable-http", url: "https://legacy-b.example.com/mcp", headers: { Authorization: "Bearer tok-b" } },
+    enabled: false
+  });
+  const partialBatch = await gw.migrate({ action: "all-to-manager" });
+  mcpMigrateResultSchema.parse(partialBatch);
+  assert.equal(partialBatch.ok, false, "含不兼容 !!js 行时 ok 应为 false");
+  assert.deepEqual(partialBatch.migrated.sort(), ["legacy-a", "legacy-b"]);
+  assert.equal(partialBatch.failed.length, 1);
+  assert.equal(partialBatch.failed[0].serverName, "js-stay");
+  assert.match(partialBatch.failed[0].error, /!!js/);
+  assert.equal(managerServers["legacy-a"]?.command, "npx");
+  assert.equal(managerServers["legacy-b"]?.enabled, false);
+  assert.equal(managerServers["legacy-b"]?.headers?.Authorization, "Bearer tok-b");
+  const patchAfterPartial = await readFile(join(dir, "cordis.patch.yml"), "utf8");
+  assert.equal(patchAfterPartial.includes("legacy-a"), false);
+  assert.equal(patchAfterPartial.includes("legacy-b"), false);
+  assert.equal(patchAfterPartial.includes("js-stay"), true, "不兼容条目必须保留在 cordis.patch.yml");
+
+  // 清理不兼容行后再次添加一条并一键全量迁移 -> ok: true
+  await gw.removeServer({ serverName: "js-stay", source: "client" });
+  await gw.save({
+    targetSource: "client",
+    input: { serverName: "legacy-c", transport: "stdio", command: "node", args: ["c.js"] },
+    enabled: true
+  });
+  const fullBatch = await gw.migrate({ action: "all-to-manager" });
+  mcpMigrateResultSchema.parse(fullBatch);
+  assert.equal(fullBatch.ok, true);
+  assert.deepEqual(fullBatch.migrated, ["legacy-c"]);
+  assert.deepEqual(fullBatch.failed, []);
+  assert.equal(managerServers["legacy-c"]?.command, "node");
+  assert.equal((await readFile(join(dir, "cordis.patch.yml"), "utf8")).includes("legacy-c"), false);
+
   gw.dispose();
-  pass("one-click client-to-manager migration succeeds safely and preserves !!js rows on rejection (#106)");
+  pass("one-click single and batch client-to-manager migration succeed safely and preserve !!js rows (#106)");
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

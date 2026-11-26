@@ -1049,7 +1049,8 @@ const renderChild = (element) => {
     assert(cssText.includes(".SKV_page[data-tab=skills]>.SKV_tabs,.SKV_page[data-tab=mcp]>.SKV_tabs{gap:22px;padding:0 clamp(20px,3vw,40px)}"), "tabs gap/padding split across tabs");
   });
   check("MCP 正文使用全幅双栏工作台容器（独立滚动、不吃页面居中约束）", () => {
-    assert(/\.SKV_page\[data-tab=mcp\]>\.MCP_section\{[^}]*flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:row/.test(cssText), "mcp body must mount as full-bleed workbench row");
+    assert(/\.SKV_page\[data-tab=mcp\]>\.MCP_section\{[^}]*flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column/.test(cssText), "mcp body must mount as full-bleed workbench column");
+    assert(/\.MCP_body\{[^}]*flex:1;min-height:0;width:100%;display:flex;flex-direction:row/.test(cssText), "mcp workbench body row missing");
   });
   check("切页签有淡入动画，且 reduced-motion 会关掉它", () => {
     assert(cssText.includes("@keyframes skvTabIn"), "fade keyframes missing");
@@ -1895,7 +1896,14 @@ const renderChild = (element) => {
       return { server: v2Servers[2], reconciled: true };
     },
     restartMcp: async (payload) => { restarted.push(payload); return { ok: true, serverName: payload.serverName }; },
-    migrateMcp: async (payload) => { migrated.push(payload); return { ok: true, server: v2Servers[0], message: "ok" }; },
+    migrateMcp: async (payload) => {
+      migrated.push(payload);
+      if (payload.action === "all-to-manager") {
+        v2Servers[2] = { ...v2Servers[2], source: "manager", layer: undefined, entryId: undefined };
+        return { ok: true, migrated: ["home-legacy"], failed: [], message: "已一键将 1 台 MCP 服务器迁移到官方 dsh-mcp-manager" };
+      }
+      return { ok: true, server: v2Servers[0], message: "ok" };
+    },
     readRawMcp: async () => ({ text: "figma:\n  transport: streamable-http\n  url: https://mcp.figma.com/mcp\n" }),
     writeRawMcp: async (p) => { rawSaved.push(p); return { server: v2Servers[0], reconciled: true }; },
     oauthStart: async () => ({
@@ -2029,6 +2037,41 @@ const renderChild = (element) => {
   await flush();
   check("点击「取消授权」调用 oauthCancel 终止流程", () => {
     assert(cancelledFlows.some((c) => c.flowId === "flow-ui-cancel"), "oauthCancel not called: " + JSON.stringify(cancelledFlows));
+  });
+
+  // 顶部「一键迁移到官方托管」横条与按钮（检测到 cordis.patch.yml 中的 home-legacy 时自动出现）
+  check("存在 cordis.patch.yml 旧条目时顶部出现「一键迁移到官方托管」按钮", () => {
+    const topBar = byClass(view.section, "MCP_topBar")[0];
+    assert(topBar !== undefined, "MCP_topBar missing when legacy cordis.patch server exists");
+    assert(JSON.stringify(topBar).includes("home-legacy"), "topBar should mention legacy server name");
+    const migrateAllBtn = findAll(topBar, (n) => n.type === "button" && n.props["data-action"] === "migrate-all")[0];
+    assert(migrateAllBtn !== undefined && migrateAllBtn.props.children === "一键迁移到官方托管", "migrate-all button missing");
+  });
+
+  // 新建工作台统一由官方 dsh-mcp-manager 托管，不再提供旧 client 存储切换卡片
+  byClass(view.section, "MCP_addBtn")[0].props.onClick();
+  view = await mount(v2Face);
+  check("新建工作台统一走官方 dsh-mcp-manager 托管且不渲染旧版存储选择器", () => {
+    const wsText = JSON.stringify(byClass(view.section, "MCP_workspace")[0]);
+    assert(wsText.includes("官方 dsh-mcp-manager 托管"), "official manager badge missing in create studio");
+    assert(!wsText.includes("独立 cordis.patch.yml 行"), "legacy client storage selector must not appear");
+  });
+
+  // 点击顶部「一键迁移到官方托管」按钮 -> 调用 action=all-to-manager -> 刷新后不再出现迁移按钮并展示成功提示
+  findAll(view.section, (n) => n.type === "button" && n.props["data-action"] === "migrate-all")[0].props.onClick();
+  await flush();
+  view = await mount(v2Face);
+  check("点击顶部一键迁移按钮调用 all-to-manager 并刷新为官方托管状态", () => {
+    assert(migrated.some((m) => m.action === "all-to-manager"), "migrateMcp(all-to-manager) not called: " + JSON.stringify(migrated));
+    const topBar = byClass(view.section, "MCP_topBar")[0];
+    assert(topBar !== undefined && topBar.props["data-tone"] === "ok", "expected ok topBar summary after batch migration");
+    assert(findAll(topBar, (n) => n.type === "button" && n.props["data-action"] === "migrate-all").length === 0, "migrate-all button should hide once all legacy servers migrated");
+  });
+  // 关闭完成提示后顶部横条彻底消失
+  findAll(byClass(view.section, "MCP_topBar")[0], (n) => n.type === "button" && n.props.children === "关闭")[0].props.onClick();
+  view = await mount(v2Face);
+  check("关闭迁移完成提示后顶部横条消失", () => {
+    assert(byClass(view.section, "MCP_topBar").length === 0, "topBar should disappear after closing result when no legacy servers remain");
   });
   store.delete("dsh-skill-mcp-panel:last-tab");
 }

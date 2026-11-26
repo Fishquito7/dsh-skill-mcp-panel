@@ -212,8 +212,8 @@ export const mcpRestartResultSchema = z.object({
 });
 
 export const mcpMigratePayloadSchema = z.object({
-  action: z.enum(["to-manager", "oauth-to-native"]),
-  serverName: z.string(),
+  action: z.enum(["to-manager", "all-to-manager", "oauth-to-native"]),
+  serverName: z.string().optional(),
   entryId: z.string().optional(),
   source: serverSourceSchema.optional(),
   layer: patchLayerSchema.optional()
@@ -222,7 +222,18 @@ export const mcpMigratePayloadSchema = z.object({
 export const mcpMigrateResultSchema = z.object({
   ok: z.boolean(),
   server: mcpServerViewSchema.optional(),
-  message: z.string().optional()
+  message: z.string().optional(),
+  migrated: z.array(z.string()).optional(),
+  failed: z
+    .array(
+      z.object({
+        serverName: z.string(),
+        layer: patchLayerSchema.optional(),
+        entryId: z.string().optional(),
+        error: z.string()
+      })
+    )
+    .optional()
 });
 
 export const mcpTestPayloadSchema = z.union([
