@@ -678,8 +678,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			popSectionFilter: "显示与筛选",
 			popSectionActions: "批量与操作",
 			popSourceLabel: "按来源筛选",
-			popBatchEnter: "批量选择管理",
-			popBatchExit: "退出批量选择",
 			popManageGroups: "管理分组…",
 			sourceFilesystem: "本地文件",
 			sourceNested: "子目录技能",
@@ -859,8 +857,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			popSectionFilter: "Display & filter",
 			popSectionActions: "Batch & actions",
 			popSourceLabel: "Filter by source",
-			popBatchEnter: "Batch select",
-			popBatchExit: "Exit batch select",
 			popManageGroups: "Manage groups…",
 			sourceFilesystem: "Local files",
 			sourceNested: "Nested skills",
@@ -1900,15 +1896,19 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			+ ".SKW_sidebar{flex:none;width:320px;min-width:272px;max-width:356px;display:flex;flex-direction:column;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-layer-2);border-right:1px solid var(--dsw-alias-border-l2)}"
 			+ ".SKW_sideTop{flex:none;display:flex;align-items:center;gap:6px;padding:14px 12px 10px}"
 			+ ".SKW_wsWrap{position:relative;flex:1;min-width:0}"
-			+ ".SKW_wsBtn{box-sizing:border-box;width:100%;height:34px;padding:0 10px 0 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;transition:border-color .16s ease,background-color .16s ease}"
+			+ ".SKW_wsBtn{box-sizing:border-box;width:100%;height:34px;padding:0 8px 0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:500;display:flex;align-items:center;gap:5px;cursor:pointer;text-align:left;transition:border-color .16s ease,background-color .16s ease}"
 			+ ".SKW_wsBtn:hover{border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-interactive-bg-hover)}"
 			+ ".SKW_wsBtnLabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
 			+ ".SKW_wsBtnCount{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}"
 			+ ".SKW_wsBtnChev{flex:none;color:var(--dsw-alias-label-tertiary);display:inline-flex}"
-			+ ".SKW_primaryBtn{font:inherit;font-size:12.5px;font-weight:500;line-height:18px;height:34px;padding:0 12px;border:0;border-radius:9px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-on-primary,#fff);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex:none;transition:opacity .16s ease,transform .1s ease}"
+			+ ".SKW_primaryBtn{font:inherit;font-size:12.5px;font-weight:500;line-height:18px;height:34px;padding:0 10px;border:0;border-radius:9px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-on-primary,#fff);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;flex:none;transition:opacity .16s ease,transform .1s ease}"
 			+ ".SKW_primaryBtn:hover:not(:disabled){opacity:.92}"
 			+ ".SKW_primaryBtn:active:not(:disabled){transform:scale(.97)}"
 			+ ".SKW_primaryBtn:disabled{opacity:.48;cursor:default}"
+			+ ".SKW_topBtn{font:inherit;font-size:12.5px;font-weight:500;line-height:18px;height:34px;padding:0 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;flex:none;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
+			+ ".SKW_topBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}"
+			+ ".SKW_topBtn[data-active=true]{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,var(--dsw-alias-bg-layer-1))}"
+			+ ".SKW_topBtn:disabled{opacity:.48;cursor:default}"
 			+ ".SKW_popWrap{position:relative;flex:none}"
 			+ ".SKW_iconBtn{position:relative;flex:none;width:34px;height:34px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
 			+ ".SKW_iconBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}"
@@ -2085,6 +2085,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			wsBtnCount: "SKW_wsBtnCount",
 			wsBtnChev: "SKW_wsBtnChev",
 			primaryBtn: "SKW_primaryBtn",
+			topBtn: "SKW_topBtn",
 			popWrap: "SKW_popWrap",
 			iconBtn: "SKW_iconBtn",
 			filterDot: "SKW_filterDot",
@@ -2205,6 +2206,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			chevRight: ["M9 6l6 6-6 6"],
 			skill: ["M7 3h7l4 4v14H7z", "M14 3v4h4", "M10 13h5", "M10 17h5"],
 			move: ["M5 12h14", "M13 6l6 6-6 6"],
+			checkBox: ["M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z", "M9 12l2 2 4-4"],
 			sliders: ["M4 6h16", "M8 6v0", "M4 12h16", "M15 12v0", "M4 18h16", "M10 18v0", "M8 4v4", "M15 10v4", "M10 16v4"]
 		};
 
@@ -2618,7 +2620,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			const filtered = sourceFiltered.filter((s) => skillMatchesQuery(s, normalizedQuery));
 			const querying = normalizedQuery !== "";
 			const treeRoot = buildSkillTree(filtered);
-			const hasExtraFilter = providerFilter !== "all" || batchMode;
+			const hasExtraFilter = providerFilter !== "all";
 
 			// 切换工作区时重置来源筛选与批量选择（若所选分组仍在则保留，方便跨工作区跳转查看）
 			react.useEffect(() => {
@@ -3268,7 +3270,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			const sidebarNode = (0, react_jsx_runtime.jsxs)("aside", {
 				className: sw.sidebar,
 				children: [
-					// 第 1 行：工作区切换 + 添加 + 筛选与操作浮层按钮
+					// 第 1 行：工作区切换 + 添加 + 批量操作 + 筛选与操作浮层按钮
 					(0, react_jsx_runtime.jsxs)("div", {
 						className: sw.sideTop,
 						children: [
@@ -3325,6 +3327,25 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 									setToolsMenuOpen(false);
 								},
 								children: [skwSvg(14, SKW_ICONS.plus), t("addShort")]
+							}),
+							(0, react_jsx_runtime.jsxs)("button", {
+								type: "button",
+								className: sw.topBtn,
+								"data-active": batchMode ? "true" : void 0,
+								"aria-pressed": batchMode,
+								disabled: scoped.length === 0 && !batchMode,
+								title: t("batchToggle"),
+								onClick: () => {
+									setToolsMenuOpen(false);
+									setWsMenuOpen(false);
+									if (batchMode) {
+										setBatchMode(false);
+										setSelectedBatch(new Set());
+									} else {
+										setBatchMode(true);
+									}
+								},
+								children: [skwSvg(13, SKW_ICONS.checkBox), t("batchToggle")]
 							}),
 							(0, react_jsx_runtime.jsxs)("div", {
 								className: sw.popWrap,
@@ -3389,24 +3410,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 												className: sw.popSection,
 												children: [
 													(0, react_jsx_runtime.jsx)("span", { className: sw.popHeading, children: t("popSectionActions") }),
-													(0, react_jsx_runtime.jsxs)("button", {
-														type: "button",
-														className: sw.popItem,
-														disabled: scoped.length === 0,
-														onClick: () => {
-															setToolsMenuOpen(false);
-															if (batchMode) {
-																setBatchMode(false);
-																setSelectedBatch(new Set());
-															} else {
-																setBatchMode(true);
-															}
-														},
-														children: [
-															(0, react_jsx_runtime.jsx)("span", { children: batchMode ? t("popBatchExit") : t("popBatchEnter") }),
-															batchMode ? (0, react_jsx_runtime.jsx)("span", { className: sw.popItemMeta, children: String(selectedBatch.size) }) : null
-														]
-													}),
 													(0, react_jsx_runtime.jsxs)("button", {
 														type: "button",
 														className: sw.popItem,
