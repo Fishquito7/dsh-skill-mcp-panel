@@ -676,6 +676,20 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			emptyCanvasTitle: "还没有可查看的技能",
 			emptyCanvasDesc: "点击下方按钮导入 .md / .zip / 技能文件夹，或直接把文件拖入此页面。",
 			backToSkills: "返回技能列表",
+			moreToolsBtn: "筛选与操作",
+			popSectionFilter: "显示与筛选",
+			popSectionActions: "批量与操作",
+			popSourceLabel: "按来源筛选",
+			popBatchEnter: "批量选择管理",
+			popBatchExit: "退出批量选择",
+			popManageGroups: "管理分组…",
+			sourceFilesystem: "本地文件",
+			sourceNested: "子目录技能",
+			filterPluginHiddenChip: "已隐藏插件技能",
+			filterSourceChip: "来源: {source}",
+			groupOtherScopesHint: "该分组在以下工作区包含技能：{list}",
+			groupSwitchToScope: "切换到 {ws}",
+			groupEmptyInScope: "分组「{name}」在「{scope}」下暂无技能",
 		};
 
 		const en = {
@@ -846,6 +860,20 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			emptyCanvasTitle: "No skills to display",
 			emptyCanvasDesc: "Import .md files, .zip archives, or skill folders below — or drag and drop them anywhere here.",
 			backToSkills: "Back to skills",
+			moreToolsBtn: "Filter & actions",
+			popSectionFilter: "Display & filter",
+			popSectionActions: "Batch & actions",
+			popSourceLabel: "Filter by source",
+			popBatchEnter: "Batch select",
+			popBatchExit: "Exit batch select",
+			popManageGroups: "Manage groups…",
+			sourceFilesystem: "Local files",
+			sourceNested: "Nested skills",
+			filterPluginHiddenChip: "Plugin skills hidden",
+			filterSourceChip: "Source: {source}",
+			groupOtherScopesHint: "This group has skills in other workspaces: {list}",
+			groupSwitchToScope: "Switch to {ws}",
+			groupEmptyInScope: "No skills for \"{name}\" in {scope}",
 		};
 
 		// ── 远程贡献 ─────────────────────────────────────────────────────────
@@ -1269,6 +1297,80 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			]
 		};
 
+// ── 自定义主题下拉选择器（替代原生 select，深浅色视觉完全统一）──────────
+		function SkillSelect({ value, options, onChange, ariaLabel, disabled = false }) {
+			const [open, setOpen] = react.useState(false);
+			useEscapeClose(() => setOpen(false), open);
+			const list = Array.isArray(options) ? options : [];
+			const current = list.find((opt) => opt.value === value) ?? list[0];
+			return (0, react_jsx_runtime.jsxs)("div", {
+				className: "SKW_selectWrap",
+				children: [
+					(0, react_jsx_runtime.jsxs)("button", {
+						type: "button",
+						className: "SKW_selectBtn",
+						disabled,
+						"aria-haspopup": "listbox",
+						"aria-expanded": open,
+						"aria-label": ariaLabel,
+						onClick: () => { if (!disabled) setOpen((v) => !v); },
+						children: [
+							(0, react_jsx_runtime.jsx)("span", { className: "SKW_selectVal", children: current ? current.label : String(value ?? "") }),
+							current && current.sub ? (0, react_jsx_runtime.jsx)("span", { className: "SKW_selectSub", title: current.sub, children: current.sub }) : null,
+							(0, react_jsx_runtime.jsx)("span", {
+								className: "SKW_selectChev",
+								"data-open": open ? "true" : void 0,
+								"aria-hidden": "true",
+								children: (0, react_jsx_runtime.jsx)("svg", {
+									width: 14,
+									height: 14,
+									viewBox: "0 0 24 24",
+									fill: "none",
+									stroke: "currentColor",
+									strokeWidth: 1.8,
+									strokeLinecap: "round",
+									strokeLinejoin: "round",
+									children: (0, react_jsx_runtime.jsx)("path", { d: "M6 9l6 6 6-6" })
+								})
+							})
+						]
+					}),
+					open ? (0, react_jsx_runtime.jsx)("div", { className: c.scopeMenuOverlay, "aria-hidden": "true", onClick: () => setOpen(false) }) : null,
+					open ? (0, react_jsx_runtime.jsx)("div", {
+						className: "SKW_selectMenu",
+						role: "listbox",
+						"aria-label": ariaLabel,
+						children: list.map((opt) => {
+							const active = opt.value === value;
+							return (0, react_jsx_runtime.jsxs)("button", {
+								type: "button",
+								role: "option",
+								"aria-selected": active,
+								className: "SKW_selectOption",
+								"data-active": active ? "true" : void 0,
+								title: opt.sub ? opt.label + " — " + opt.sub : opt.label,
+								onClick: () => {
+									setOpen(false);
+									if (opt.value !== value) onChange(opt.value);
+								},
+								children: [
+									(0, react_jsx_runtime.jsxs)("span", {
+										className: "SKW_selectOptMain",
+										children: [
+											(0, react_jsx_runtime.jsx)("span", { className: "SKW_selectOptLabel", children: opt.label }),
+											opt.sub ? (0, react_jsx_runtime.jsx)("span", { className: "SKW_selectOptSub", children: opt.sub }) : null
+										]
+									}),
+									opt.count !== undefined ? (0, react_jsx_runtime.jsx)("span", { className: "SKW_selectOptCount", children: String(opt.count) }) : null,
+									active ? (0, react_jsx_runtime.jsx)("span", { className: "SKW_selectOptCheck", children: hostIcon(primitiveIcon("IconCheckOutlineRegular"), 14, ICON_PATHS.check) }) : null
+								]
+							}, opt.value);
+						})
+					}) : null
+				]
+			});
+		}
+
 // ── 分组编辑对话框（左侧分组列表，右侧名称/工作区/技能）──────────────
 		function GroupDialog({ t, options, groups, groupId, setGroupId, name, setName, scope, setScope, skills, selected, toggle, selectAll, busy, error, onSave, onDelete, onCancel }) {
 			// Issue #82：Esc 关弹窗（点遮罩由 closeOnBackdrop 处理）。
@@ -1289,8 +1391,36 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 				return () => clearTimeout(timer);
 			}, [confirmingDelete]);
 			const q = query.trim().toLowerCase();
-			const visible = skills.filter((skill) => skillMatchesQuery(skill, q));
-			const allChecked = skills.length > 0 && selected.size === skills.length;
+			const mergedSkills = (() => {
+				const list = Array.isArray(skills) ? [...skills] : [];
+				const have = new Set(list.map((s) => s.name));
+				for (const selName of selected ?? []) {
+					if (!have.has(selName)) list.push({ name: selName, enabled: true, rel: "" });
+				}
+				return list;
+			})();
+			const visible = mergedSkills.filter((skill) => skillMatchesQuery(skill, q));
+			const allChecked = mergedSkills.length > 0 && selected.size === mergedSkills.length;
+			const groupTotalCount = (grp) => {
+				if (!grp?.scopes || typeof grp.scopes !== "object") return 0;
+				let sum = 0;
+				for (const arr of Object.values(grp.scopes)) if (Array.isArray(arr)) sum += arr.length;
+				return sum;
+			};
+			const scopeSelectOptions = (() => {
+				const out: Array<{ value: string; label: string; sub?: string }> = [{ value: "global", label: t("scopeGlobal") }];
+				const seen = new Set(["global"]);
+				for (const opt of known) {
+					if (!opt?.path || seen.has(opt.path)) continue;
+					seen.add(opt.path);
+					out.push({ value: opt.path, label: opt.label || opt.path, sub: opt.path });
+				}
+				if (scope && scope !== "global" && !seen.has(scope)) {
+					const parts = String(scope).replaceAll("\\", "/").split("/").filter(Boolean);
+					out.push({ value: scope, label: parts[parts.length - 1] || scope, sub: scope });
+				}
+				return out;
+			})();
 			// 分类快速添加：从 rel 顶层段派生分类（如 lark-cli / mattpocock / opencli）。
 			// 纯前端辅助——不改动手动分组机制，点击 chip 按目录批量勾选/取消。
 			const categoryCount = (category) => skills.filter((skill) => (skill.rel ?? "").split("/")[0] === category).length;
@@ -1338,7 +1468,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 									onClick: () => {
 										setGroupId(group.id, group.name);
 									},
-									children: group.name
+									children: [(0, react_jsx_runtime.jsx)("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }, children: group.name }), (0, react_jsx_runtime.jsx)("span", { style: { fontSize: "11px", opacity: 0.65, fontVariantNumeric: "tabular-nums" }, children: String(groupTotalCount(group)) })]
 								}, group.id), (0, react_jsx_runtime.jsx)("button", {
 									type: "button",
 									className: c.groupDelete,
@@ -1375,19 +1505,11 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 								children: [(0, react_jsx_runtime.jsx)("label", {
 									className: c.fieldLabel,
 									children: t("groupScope")
-								}), (0, react_jsx_runtime.jsxs)("select", {
-									className: c.select,
+								}), (0, react_jsx_runtime.jsx)(SkillSelect, {
 									value: scope,
-									onChange: (event) => {
-										setScope(event.currentTarget.value);
-									},
-									children: [(0, react_jsx_runtime.jsx)("option", {
-										value: "global",
-										children: t("scopeGlobal")
-									}), ...known.map((option) => (0, react_jsx_runtime.jsx)("option", {
-										value: option.path,
-										children: option.label + " — " + option.path
-									}, option.path))]
+									options: scopeSelectOptions,
+									ariaLabel: t("groupScope"),
+									onChange: (nextVal) => setScope(nextVal)
 								})]
 							}), (0, react_jsx_runtime.jsxs)("div", {
 								className: c.field,
@@ -1395,7 +1517,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 									className: c.countRow,
 									children: [(0, react_jsx_runtime.jsx)("p", {
 										className: c.countText,
-										children: t("skillCountLabel") + " " + selected.size + "/" + skills.length
+										children: t("skillCountLabel") + " " + selected.size + "/" + mergedSkills.length
 									}), (0, react_jsx_runtime.jsx)("button", {
 										type: "button",
 										className: c.migrateSelectAll,
@@ -1427,7 +1549,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 									}
 								}), (0, react_jsx_runtime.jsxs)("div", {
 									className: c.skillListBox,
-									children: skills.length === 0 ? [(0, react_jsx_runtime.jsx)("p", {
+									children: mergedSkills.length === 0 ? [(0, react_jsx_runtime.jsx)("p", {
 										className: c.migrateHint,
 										children: t("groupNoSkills")
 									}, "no-skills")] : visible.length === 0 ? [(0, react_jsx_runtime.jsx)("p", {
@@ -1499,8 +1621,16 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			const known = Array.isArray(options) ? options : [];
 			const [query, setQuery] = react.useState("");
 			const q = query.trim().toLowerCase();
-			const visible = skills.filter((skill) => skillMatchesQuery(skill, q));
-			const allChecked = skills.length > 0 && selected.size === skills.length;
+			const mergedSkills = (() => {
+				const list = Array.isArray(skills) ? [...skills] : [];
+				const have = new Set(list.map((s) => s.name));
+				for (const selName of selected ?? []) {
+					if (!have.has(selName)) list.push({ name: selName, enabled: true, rel: "" });
+				}
+				return list;
+			})();
+			const visible = mergedSkills.filter((skill) => skillMatchesQuery(skill, q));
+			const allChecked = mergedSkills.length > 0 && selected.size === mergedSkills.length;
 			const okCount = Array.isArray(result) ? result.filter((item) => item.ok === true).length : 0;
 			const failCount = Array.isArray(result) ? result.length - okCount : 0;
 			const targetLabelOf = (value) => {
@@ -1753,7 +1883,26 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 		// ── 技能工作台样式（主从双栏阅读与管理工作台）─────────────────────────
 		const cssSkillWorkbench =
 			".SKV_section{position:relative;flex:1;min-height:0;width:100%;max-width:none;display:flex;flex-direction:row;gap:0;overflow:hidden;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1)}"
-			// 左侧技能目录（与 MCP 工作台统一视觉语言）
+			// 自定义主题下拉选择器（SkillSelect，替代原生 select）
+			+ ".SKW_selectWrap{position:relative;width:100%}"
+			+ ".SKW_selectBtn{box-sizing:border-box;width:100%;min-height:36px;padding:6px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;display:flex;align-items:center;gap:8px;cursor:pointer;text-align:left;transition:border-color .16s ease,background-color .16s ease,box-shadow .16s ease}"
+			+ ".SKW_selectBtn:hover:not(:disabled){border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-interactive-bg-hover)}"
+			+ ".SKW_selectBtn:focus-visible{outline:0;border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent)}"
+			+ ".SKW_selectBtn:disabled{opacity:.5;cursor:default}"
+			+ ".SKW_selectVal{font-weight:500;flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+			+ ".SKW_selectSub{flex:1;min-width:0;font-size:12px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+			+ ".SKW_selectChev{margin-left:auto;flex:none;color:var(--dsw-alias-label-tertiary);display:inline-flex;transition:transform .16s ease}"
+			+ ".SKW_selectChev[data-open=true]{transform:rotate(180deg)}"
+			+ ".SKW_selectMenu{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:45;box-sizing:border-box;max-height:280px;overflow-y:auto;scrollbar-width:thin;padding:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:11px;background:var(--dsw-alias-bg-layer-3);box-shadow:var(--dsw-shadow-lv2);display:flex;flex-direction:column;gap:2px;animation:skvPopIn .15s ease}"
+			+ ".SKW_selectOption{width:100%;box-sizing:border-box;border:0;border-radius:8px;padding:8px 10px;background:0 0;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:18px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background-color .14s ease}"
+			+ ".SKW_selectOption:hover{background:var(--dsw-alias-interactive-bg-hover)}"
+			+ ".SKW_selectOption[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent)}"
+			+ ".SKW_selectOptMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}"
+			+ ".SKW_selectOptLabel{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+			+ ".SKW_selectOptSub{font-size:11.5px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+			+ ".SKW_selectOptCount{flex:none;font-size:11.5px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}"
+			+ ".SKW_selectOptCheck{flex:none;color:var(--dsw-alias-state-business-primary);display:inline-flex}"
+			// 左侧技能目录（精简 3 行头部，呼吸感优先）
 			+ ".SKW_sidebar{flex:none;width:320px;min-width:272px;max-width:356px;display:flex;flex-direction:column;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-layer-2);border-right:1px solid var(--dsw-alias-border-l2)}"
 			+ ".SKW_sideTop{flex:none;display:flex;align-items:center;gap:6px;padding:14px 12px 10px}"
 			+ ".SKW_wsWrap{position:relative;flex:1;min-width:0}"
@@ -1766,31 +1915,46 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			+ ".SKW_primaryBtn:hover:not(:disabled){opacity:.92}"
 			+ ".SKW_primaryBtn:active:not(:disabled){transform:scale(.97)}"
 			+ ".SKW_primaryBtn:disabled{opacity:.48;cursor:default}"
-			+ ".SKW_iconBtn{flex:none;width:34px;height:34px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
+			+ ".SKW_popWrap{position:relative;flex:none}"
+			+ ".SKW_iconBtn{position:relative;flex:none;width:34px;height:34px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
 			+ ".SKW_iconBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}"
-			+ ".SKW_iconBtn[data-active=true]{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}"
+			+ ".SKW_iconBtn[data-active=true]{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,var(--dsw-alias-bg-layer-1))}"
 			+ ".SKW_iconBtn:disabled{opacity:.48;cursor:default}"
-			+ ".SKW_sideSearch{flex:none;padding:0 12px 8px;position:relative}"
-			+ ".SKW_sideSearchIcon{position:absolute;left:22px;top:50%;transform:translateY(calc(-50% - 4px));color:var(--dsw-alias-label-tertiary);pointer-events:none;display:inline-flex}"
+			+ ".SKW_filterDot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary)}"
+			// 筛选与更多 Popover 浮层（取代拥挤的按钮行）
+			+ ".SKW_popMenu{position:absolute;right:0;top:calc(100% + 6px);z-index:45;width:258px;padding:10px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-3);box-shadow:var(--dsw-shadow-lv2);display:flex;flex-direction:column;gap:8px;animation:skvPopIn .15s ease}"
+			+ ".SKW_popSection{display:flex;flex-direction:column;gap:5px}"
+			+ ".SKW_popHeading{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--dsw-alias-label-tertiary);padding:0 4px}"
+			+ ".SKW_popRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:8px;font-size:12.5px;color:var(--dsw-alias-label-primary)}"
+			+ ".SKW_popItem{width:100%;box-sizing:border-box;border:0;border-radius:8px;padding:7px 8px;background:0 0;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;line-height:18px;text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;transition:background-color .14s ease}"
+			+ ".SKW_popItem:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}"
+			+ ".SKW_popItem:disabled{opacity:.45;cursor:default}"
+			+ ".SKW_popItemMeta{font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}"
+			+ ".SKW_popChips{display:flex;flex-wrap:wrap;gap:5px;padding:2px 4px 4px}"
+			+ ".SKW_popDivider{height:1px;background:var(--dsw-alias-border-l2);margin:2px 0}"
+			// 搜索框与精简分组芯片条
+			+ ".SKW_sideSearch{flex:none;padding:0 12px 9px;position:relative}"
+			+ ".SKW_sideSearchIcon{position:absolute;left:22px;top:50%;transform:translateY(calc(-50% - 4.5px));color:var(--dsw-alias-label-tertiary);pointer-events:none;display:inline-flex}"
 			+ ".SKW_sideSearchInput{box-sizing:border-box;width:100%;height:32px;padding:0 28px 0 32px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;outline:0;transition:border-color .16s ease,box-shadow .16s ease}"
 			+ ".SKW_sideSearchInput::placeholder{color:var(--dsw-alias-label-tertiary)}"
 			+ ".SKW_sideSearchInput:focus-visible{border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent)}"
-			+ ".SKW_sideSearchClear{position:absolute;right:18px;top:50%;transform:translateY(calc(-50% - 4px));width:20px;height:20px;border:0;border-radius:999px;background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13px;padding:0}"
+			+ ".SKW_sideSearchClear{position:absolute;right:18px;top:50%;transform:translateY(calc(-50% - 4.5px));width:20px;height:20px;border:0;border-radius:999px;background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13px;padding:0}"
 			+ ".SKW_sideSearchClear:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}"
-			+ ".SKW_sideControls{flex:none;display:flex;align-items:center;gap:6px;padding:0 12px 8px;flex-wrap:wrap}"
 			+ ".SKW_seg{display:inline-flex;padding:2px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);gap:2px}"
 			+ ".SKW_segBtn{font:inherit;font-size:11.5px;line-height:16px;padding:3px 9px;border:0;border-radius:6px;background:0 0;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background-color .16s ease,color .16s ease}"
 			+ ".SKW_segBtn[data-active=true]{background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-weight:500;box-shadow:var(--dsw-shadow-lv1)}"
-			+ ".SKW_togglePill{font:inherit;font-size:11.5px;line-height:16px;padding:4px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
-			+ ".SKW_togglePill:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}"
-			+ ".SKW_togglePill[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 13%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 36%,transparent);color:var(--dsw-alias-state-business-primary);font-weight:500}"
-			+ ".SKW_sideChips{flex:none;display:flex;align-items:center;gap:4px;padding:0 12px 8px;overflow-x:auto;scrollbar-width:thin}"
-			+ ".SKW_chip{flex:none;font:inherit;font-size:11.5px;line-height:16px;padding:4px 9px;border:1px solid transparent;border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
+			+ ".SKW_sideChips{flex:none;display:flex;align-items:center;gap:5px;padding:0 12px 10px;overflow-x:auto;scrollbar-width:thin;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-border-l2) 55%,transparent)}"
+			+ ".SKW_chip{flex:none;font:inherit;font-size:12px;line-height:16px;padding:4px 10px;border:1px solid transparent;border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
 			+ ".SKW_chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}"
 			+ ".SKW_chip[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 34%,transparent);font-weight:500}"
-			+ ".SKW_chipCount{font-size:10.5px;opacity:.75;font-variant-numeric:tabular-nums}"
-			+ ".SKW_sideSubBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 14px 8px;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-border-l2) 60%,transparent);font-size:11.5px;color:var(--dsw-alias-label-tertiary)}"
-			+ ".SKW_sideSubActions{display:inline-flex;align-items:center;gap:8px}"
+			+ ".SKW_chip[data-muted=true]{opacity:.72}"
+			+ ".SKW_chipCount{font-size:10.5px;opacity:.72;font-variant-numeric:tabular-nums}"
+			+ ".SKW_activeFilters{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 12px 2px}"
+			+ ".SKW_activeFilterPill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;line-height:16px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-state-business-primary);border:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 26%,transparent)}"
+			+ ".SKW_activeFilterX{border:0;background:0 0;color:inherit;cursor:pointer;padding:0;font-size:13px;line-height:1;opacity:.75}"
+			+ ".SKW_activeFilterX:hover{opacity:1}"
+			+ ".SKW_sideSubBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 14px 4px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}"
+			+ ".SKW_sideSubActions{display:inline-flex;align-items:center;gap:10px}"
 			+ ".SKW_linkBtn{font:inherit;font-size:11.5px;line-height:16px;color:var(--dsw-alias-state-business-primary);background:0 0;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:4px}"
 			+ ".SKW_linkBtn:hover:not(:disabled){text-decoration:underline}"
 			+ ".SKW_linkBtn:disabled{opacity:.45;cursor:default}"
@@ -1893,7 +2057,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			+ ".SKW_dropZone[data-active=true]{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 11%,var(--dsw-alias-bg-layer-1))}"
 			+ ".SKW_dropIcon{width:46px;height:46px;border-radius:13px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary);display:inline-flex;align-items:center;justify-content:center}"
 			+ ".SKW_dropTitle{margin:0;font-size:15px;font-weight:600;line-height:22px}"
-			+ ".SKW_dropDesc{margin:0;max-width:440px;font-size:12.5px;line-height:19px;color:var(--dsw-alias-label-tertiary)}"
+			+ ".SKW_dropDesc{margin:0;max-width:460px;font-size:12.5px;line-height:19px;color:var(--dsw-alias-label-tertiary)}"
 			+ ".SKW_dropBtns{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px}"
 			// 危险区与空态与全局拖放遮罩
 			+ ".SKW_dangerRow{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}"
@@ -1927,18 +2091,29 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			wsBtnCount: "SKW_wsBtnCount",
 			wsBtnChev: "SKW_wsBtnChev",
 			primaryBtn: "SKW_primaryBtn",
+			popWrap: "SKW_popWrap",
 			iconBtn: "SKW_iconBtn",
+			filterDot: "SKW_filterDot",
+			popMenu: "SKW_popMenu",
+			popSection: "SKW_popSection",
+			popHeading: "SKW_popHeading",
+			popRow: "SKW_popRow",
+			popItem: "SKW_popItem",
+			popItemMeta: "SKW_popItemMeta",
+			popChips: "SKW_popChips",
+			popDivider: "SKW_popDivider",
 			sideSearch: "SKW_sideSearch",
 			sideSearchIcon: "SKW_sideSearchIcon",
 			sideSearchInput: "SKW_sideSearchInput",
 			sideSearchClear: "SKW_sideSearchClear",
-			sideControls: "SKW_sideControls",
 			seg: "SKW_seg",
 			segBtn: "SKW_segBtn",
-			togglePill: "SKW_togglePill",
 			sideChips: "SKW_sideChips",
 			chip: "SKW_chip",
 			chipCount: "SKW_chipCount",
+			activeFilters: "SKW_activeFilters",
+			activeFilterPill: "SKW_activeFilterPill",
+			activeFilterX: "SKW_activeFilterX",
 			sideSubBar: "SKW_sideSubBar",
 			sideSubActions: "SKW_sideSubActions",
 			linkBtn: "SKW_linkBtn",
@@ -2013,7 +2188,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			fullDropText: "SKW_fullDropText"
 		};
 
-		// ── 轻量纯 SVG 图标 + 安全 Markdown 渲染器（零外部依赖、零 innerHTML）─────
+		// ── 轻量纯 SVG 图标 + 安全 Markdown 渲染器 + 路径标准化 ─────────────────
 		const skwSvg = (size, paths) => (0, react_jsx_runtime.jsx)("svg", {
 			width: size,
 			height: size,
@@ -2035,8 +2210,26 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			chevDown: ["M6 9l6 6 6-6"],
 			chevRight: ["M9 6l6 6-6 6"],
 			skill: ["M7 3h7l4 4v14H7z", "M14 3v4h4", "M10 13h5", "M10 17h5"],
-			move: ["M5 12h14", "M13 6l6 6-6 6"]
+			move: ["M5 12h14", "M13 6l6 6-6 6"],
+			sliders: ["M4 6h16", "M8 6v0", "M4 12h16", "M15 12v0", "M4 18h16", "M10 18v0", "M8 4v4", "M15 10v4", "M10 16v4"]
 		};
+
+		function normalizeScopeKey(raw: unknown): string {
+			const s = String(raw ?? "").trim();
+			if (s === "" || s === "global") return "global";
+			const slash = s.replaceAll("\\", "/").replace(/\/+$/, "");
+			return /^[A-Za-z]:\//.test(slash) ? slash.toLowerCase() : slash;
+		}
+
+		function groupNamesInScope(group: any, scopeKey: string): string[] {
+			if (!group?.scopes || typeof group.scopes !== "object") return [];
+			if (Array.isArray(group.scopes[scopeKey])) return group.scopes[scopeKey];
+			const target = normalizeScopeKey(scopeKey);
+			for (const [k, v] of Object.entries(group.scopes)) {
+				if (Array.isArray(v) && normalizeScopeKey(k) === target) return v as string[];
+			}
+			return [];
+		}
 
 		function splitSkillFrontmatter(raw: string): { frontmatter: string | null; body: string } {
 			const text = String(raw ?? "").replace(/\r\n/g, "\n");
@@ -2154,7 +2347,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			return nodes;
 		}
 
-		// ── 重构后的技能主从工作台（左目录 + 右阅读/管理/导入工作区）─────────────
+		// ── 重构后的技能主从工作台（左清爽目录 + 右阅读/管理/导入工作区）──────────
 		function SkillsSection(props) {
 			const { t, currentSessionId, subscribeSession, useSessions, listSkills, loadContent, setSkillEnabled, removeSkill, addSkill, listWorkspaces, openFolder, batchMigrateSkill, listGroups, saveGroupSkill, deleteGroupSkill } = props;
 
@@ -2185,8 +2378,8 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			const [groupsList, setGroupsList] = react.useState([] as any[]);
 			const [scopeFilter, setScopeFilter] = react.useState("global");
 			const [wsMenuOpen, setWsMenuOpen] = react.useState(false);
+			const [toolsMenuOpen, setToolsMenuOpen] = react.useState(false);
 			const [query, setQuery] = react.useState("");
-			const [paneMode, setPaneMode] = react.useState("groups" as "groups" | "provider");
 			const [groupFilter, setGroupFilter] = react.useState("all");
 			const [providerFilter, setProviderFilter] = react.useState("all");
 			const [collapsed, setCollapsed] = react.useState(() => new Set<string>());
@@ -2242,6 +2435,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			const toastTimer = react.useRef(null as any);
 
 			useEscapeClose(() => setWsMenuOpen(false), wsMenuOpen);
+			useEscapeClose(() => setToolsMenuOpen(false), toolsMenuOpen);
 			useEscapeClose(() => setTagMenuOpen(false), tagMenuOpen);
 			useEscapeClose(() => setBatchGroupMenuOpen(false), batchGroupMenuOpen);
 			useEscapeClose(() => setBatchMoveMenuOpen(false), batchMoveMenuOpen);
@@ -2290,7 +2484,8 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 
 			const labelOf = (path) => {
 				if (path === "global") return t("scopeGlobal");
-				const hit = wsOptions.find((ws) => ws.path === path);
+				const targetNorm = normalizeScopeKey(path);
+				const hit = wsOptions.find((ws) => normalizeScopeKey(ws.path) === targetNorm);
 				if (hit !== undefined && typeof hit.label === "string" && hit.label !== "") return hit.label;
 				const parts = String(path).replaceAll("\\", "/").split("/").filter(Boolean);
 				return parts.length > 0 ? parts[parts.length - 1] : String(path);
@@ -2321,86 +2516,118 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			// 工作区、分组与来源派生数据
 			const skills = listState.status === "ready" ? listState.skills : [];
 			const knownPaths = wsOptions.map((ws) => ws.path);
-			const countInScope = (scopeKey) => skills.reduce((sum, s) => sum + (scopeOf(s) === scopeKey && (showPluginSkills || s.pluginProvided !== true) ? 1 : 0), 0);
+			const countInScope = (scopeKey) => {
+				const target = normalizeScopeKey(scopeKey);
+				return skills.reduce((sum, s) => sum + (normalizeScopeKey(scopeOf(s)) === target && (showPluginSkills || s.pluginProvided !== true) ? 1 : 0), 0);
+			};
 
-			const workspaceEntries = [{ key: "global", label: t("scopeGlobal"), count: countInScope("global") }];
+			const workspaceEntries: Array<{ key: string; label: string; sub?: string; count: number }> = [
+				{ key: "global", label: t("scopeGlobal"), count: countInScope("global") }
+			];
+			const seenWsNorm = new Set(["global"]);
 			for (const path of knownPaths) {
-				if (path === "global" || workspaceEntries.some((e) => e.key === path)) continue;
-				workspaceEntries.push({ key: path, label: labelOf(path), count: countInScope(path) });
+				const norm = normalizeScopeKey(path);
+				if (seenWsNorm.has(norm)) continue;
+				seenWsNorm.add(norm);
+				workspaceEntries.push({ key: path, label: labelOf(path), sub: path, count: countInScope(path) });
 			}
-			if (!workspaceEntries.some((e) => e.key === scopeFilter)) {
-				workspaceEntries.push({ key: scopeFilter, label: labelOf(scopeFilter), count: countInScope(scopeFilter) });
+			// 若已有分组挂在历史工作区路径下且不在当前会话列表，也补齐入口避免分组孤立不可达
+			for (const grp of groupsList) {
+				if (!grp?.scopes || typeof grp.scopes !== "object") continue;
+				for (const [scKey, names] of Object.entries(grp.scopes)) {
+					if (!Array.isArray(names) || names.length === 0) continue;
+					const norm = normalizeScopeKey(scKey);
+					if (seenWsNorm.has(norm)) continue;
+					seenWsNorm.add(norm);
+					workspaceEntries.push({ key: scKey, label: labelOf(scKey), sub: scKey, count: countInScope(scKey) });
+				}
+			}
+			if (!seenWsNorm.has(normalizeScopeKey(scopeFilter))) {
+				workspaceEntries.push({ key: scopeFilter, label: labelOf(scopeFilter), sub: scopeFilter === "global" ? undefined : scopeFilter, count: countInScope(scopeFilter) });
 			}
 
-			const scopedAll = skills.filter((s) => scopeOf(s) === scopeFilter);
+			const scopeNorm = normalizeScopeKey(scopeFilter);
+			const scopedAll = skills.filter((s) => normalizeScopeKey(scopeOf(s)) === scopeNorm);
 			const hiddenPluginCount = showPluginSkills ? 0 : scopedAll.reduce((sum, s) => sum + (s.pluginProvided === true ? 1 : 0), 0);
 			const scoped = showPluginSkills ? scopedAll : scopedAll.filter((s) => s.pluginProvided !== true);
 
-			const scopeGroupRows = groupsList.filter(
-				(g) => g?.scopes !== undefined && g.scopes !== null && (Object.prototype.hasOwnProperty.call(g.scopes, scopeFilter) || Object.keys(g.scopes).length === 0)
-			);
+			// 所有已创建分组均在首页分组条可见（按当前工作区有成员的优先排序），解决跨工作区分组「首页消失」问题
 			const membersOfGroup = (group) => {
-				const names = Array.isArray(group?.scopes?.[scopeFilter]) ? group.scopes[scopeFilter] : [];
+				const names = groupNamesInScope(group, scopeFilter);
 				return scoped.filter((s) => names.includes(s.name));
 			};
-			const groupedNames = new Set<string>();
-			for (const g of scopeGroupRows) {
-				for (const n of Array.isArray(g?.scopes?.[scopeFilter]) ? g.scopes[scopeFilter] : []) groupedNames.add(n);
+			const otherScopesOfGroup = (group): Array<{ scopeKey: string; label: string; count: number; names: string[] }> => {
+				if (!group?.scopes || typeof group.scopes !== "object") return [];
+				const out: Array<{ scopeKey: string; label: string; count: number; names: string[] }> = [];
+				for (const [k, v] of Object.entries(group.scopes)) {
+					if (!Array.isArray(v) || v.length === 0) continue;
+					if (normalizeScopeKey(k) === scopeNorm) continue;
+					out.push({ scopeKey: k, label: labelOf(k), count: v.length, names: v as string[] });
+				}
+				return out;
+			};
+			const orderedGroups = [...groupsList].sort((a, b) => {
+				const ca = membersOfGroup(a).length;
+				const cb = membersOfGroup(b).length;
+				if (ca > 0 !== cb > 0) return cb - ca;
+				return String(a.name ?? "").localeCompare(String(b.name ?? ""));
+			});
+			const groupedNamesInScope = new Set<string>();
+			for (const g of groupsList) {
+				for (const n of groupNamesInScope(g, scopeFilter)) groupedNamesInScope.add(n);
 			}
 
+			// 来源友好标签（filesystem → 本地文件，nested → 子目录技能，pluginProvided → 插件自带）
 			const PROVIDER_PLUGIN = "\u0000plugin";
 			const PROVIDER_PREFIX = "\u0000provider:";
 			const providerKeyOf = (s) => (s.pluginProvided === true ? PROVIDER_PLUGIN : PROVIDER_PREFIX + (typeof s.provider === "string" && s.provider !== "" ? s.provider : t("paneProviderUnknown")));
-			const providerLabelOf = (key) => (key === PROVIDER_PLUGIN ? t("panePluginProvided") : key.slice(PROVIDER_PREFIX.length));
+			const providerLabelOf = (key) => {
+				if (key === PROVIDER_PLUGIN) return t("panePluginProvided");
+				const raw = key.startsWith(PROVIDER_PREFIX) ? key.slice(PROVIDER_PREFIX.length) : key;
+				if (raw === "filesystem") return t("sourceFilesystem");
+				if (raw === "nested") return t("sourceNested");
+				return raw || t("paneProviderUnknown");
+			};
 			const sourceCounts = new Map<string, number>();
 			for (const s of scoped) {
 				const k = providerKeyOf(s);
 				sourceCounts.set(k, (sourceCounts.get(k) ?? 0) + 1);
 			}
+			const sourceOptions = [
+				{ key: "all", label: t("groupAll"), count: scoped.length },
+				...[...sourceCounts.entries()]
+					.sort((a, b) => b[1] - a[1] || providerLabelOf(a[0]).localeCompare(providerLabelOf(b[0])))
+					.map(([key, count]) => ({ key, label: providerLabelOf(key), count }))
+			];
 
-			const ungroupedCount = scoped.reduce((sum, s) => sum + (groupedNames.has(s.name) ? 0 : 1), 0);
-			const showUngrouped = paneMode === "groups" && scopeGroupRows.length > 0 && ungroupedCount > 0;
+			const ungroupedCount = scoped.reduce((sum, s) => sum + (groupedNamesInScope.has(s.name) ? 0 : 1), 0);
+			const hasScopeGrouped = groupsList.some((g) => membersOfGroup(g).length > 0);
+			const showUngrouped = hasScopeGrouped && ungroupedCount > 0;
 			react.useEffect(() => {
-				if (paneMode === "groups" && groupFilter === "" && !showUngrouped) setGroupFilter("all");
-			}, [paneMode, groupFilter, showUngrouped]);
+				if (groupFilter === "" && !showUngrouped) setGroupFilter("all");
+			}, [groupFilter, showUngrouped]);
 
-			const activeList = paneMode === "provider"
-				? (providerFilter === "all" ? scoped : scoped.filter((s) => providerKeyOf(s) === providerFilter))
-				: (groupFilter === "all"
-					? scoped
-					: groupFilter === ""
-						? scoped.filter((s) => !groupedNames.has(s.name))
-						: scoped.filter((s) => {
-							const grp = scopeGroupRows.find((g) => g.name === groupFilter);
-							if (grp !== undefined && Array.isArray(grp.scopes?.[scopeFilter])) return grp.scopes[scopeFilter].includes(s.name);
-							return Array.isArray(s.groups) && s.groups.includes(groupFilter);
-						}));
-
-			const normalizedQuery = query.trim().toLocaleLowerCase();
-			const filtered = activeList.filter((s) => skillMatchesQuery(s, normalizedQuery));
-			const querying = normalizedQuery !== "";
-			const treeRoot = buildSkillTree(filtered);
-
-			const filterChips = paneMode === "provider"
-				? [
-					{ key: "all", label: t("groupAll"), count: scoped.length, group: undefined as any },
-					...[...sourceCounts.entries()]
-						.sort((a, b) => b[1] - a[1] || providerLabelOf(a[0]).localeCompare(providerLabelOf(b[0])))
-						.map(([key, count]) => ({ key, label: providerLabelOf(key), count, group: undefined as any }))
-				]
-				: [
-					{ key: "all", label: t("groupAll"), count: scoped.length, group: undefined as any },
-					...scopeGroupRows.map((group) => ({ key: group.name, label: group.name, count: membersOfGroup(group).length, group })),
-					...(showUngrouped ? [{ key: "", label: t("paneUngrouped"), count: ungroupedCount, group: undefined as any }] : [])
-				];
-			const activeChipKey = paneMode === "provider" ? providerFilter : groupFilter;
-			const activeGroupObj = paneMode === "groups" && groupFilter !== "all" && groupFilter !== ""
-				? scopeGroupRows.find((g) => g.name === groupFilter)
+			const activeGroupObj = groupFilter !== "all" && groupFilter !== ""
+				? groupsList.find((g) => g.name === groupFilter)
 				: undefined;
 
-			// 切换工作区时重置筛选与批量选择
+			// 组合筛选：先按分组，再按来源，再按搜索词
+			const groupFiltered = groupFilter === "all"
+				? scoped
+				: groupFilter === ""
+					? scoped.filter((s) => !groupedNamesInScope.has(s.name))
+					: (activeGroupObj !== undefined ? membersOfGroup(activeGroupObj) : scoped.filter((s) => Array.isArray(s.groups) && s.groups.includes(groupFilter)));
+			const sourceFiltered = providerFilter === "all"
+				? groupFiltered
+				: groupFiltered.filter((s) => providerKeyOf(s) === providerFilter);
+			const normalizedQuery = query.trim().toLocaleLowerCase();
+			const filtered = sourceFiltered.filter((s) => skillMatchesQuery(s, normalizedQuery));
+			const querying = normalizedQuery !== "";
+			const treeRoot = buildSkillTree(filtered);
+			const hasExtraFilter = !showPluginSkills || providerFilter !== "all" || batchMode;
+
+			// 切换工作区时重置来源筛选与批量选择（若所选分组仍在则保留，方便跨工作区跳转查看）
 			react.useEffect(() => {
-				setGroupFilter("all");
 				setProviderFilter("all");
 				setBatchMode(false);
 				setSelectedBatch(new Set());
@@ -2409,7 +2636,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 
 			// 选中技能与自动懒加载 SKILL.md 正文
 			const selectedSkill = mode === "inspect"
-				? (filtered.find((s) => opKeyOf(s) === selectedKey) ?? scoped.find((s) => opKeyOf(s) === selectedKey) ?? null)
+				? (filtered.find((s) => opKeyOf(s) === selectedKey) ?? null)
 				: null;
 
 			const ensureBodyLoaded = (skill) => {
@@ -2427,11 +2654,10 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 				});
 			};
 
-			// 列表就绪后自动选中当前过滤结果的第一项
 			react.useEffect(() => {
 				if (mode !== "inspect") return;
 				if (filtered.length === 0) {
-					if (selectedKey !== null && !scoped.some((s) => opKeyOf(s) === selectedKey)) setSelectedKey(null);
+					if (selectedKey !== null) setSelectedKey(null);
 					return;
 				}
 				const stillVisible = selectedKey !== null && filtered.some((s) => opKeyOf(s) === selectedKey);
@@ -2441,9 +2667,8 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 					setFmOpen(false);
 					setCopiedContent(false);
 				}
-			}, [filtered, mode, selectedKey, scoped]);
+			}, [filtered, mode, selectedKey]);
 
-			// 选中技能变化时自动加载正文
 			react.useEffect(() => {
 				if (selectedSkill !== null) ensureBodyLoaded(selectedSkill);
 			}, [selectedSkill !== null ? opKeyOf(selectedSkill) : null]);
@@ -2544,7 +2769,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			// ── 分组增减成员 & 分组编辑器 ──────────────────────────────────
 			const saveGroupMembership = (group, names: string[], add: boolean, fromBatch = false) => {
 				if (group === undefined || names.length === 0) return;
-				const existing = Array.isArray(group.scopes?.[scopeFilter]) ? group.scopes[scopeFilter] : [];
+				const existing = groupNamesInScope(group, scopeFilter);
 				const nameSet = new Set(names);
 				const merged = add ? [...new Set([...existing, ...names])] : existing.filter((n) => !nameSet.has(n));
 				Promise.resolve().then(() => saveGroupSkill({
@@ -2565,12 +2790,24 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 				});
 			};
 
+			const bestScopeForGroup = (group: any, fallbackScope: string) => {
+				if (group === undefined || group === null) return fallbackScope;
+				if (groupNamesInScope(group, fallbackScope).length > 0) return fallbackScope;
+				if (group.scopes && typeof group.scopes === "object") {
+					for (const [k, v] of Object.entries(group.scopes)) {
+						if (Array.isArray(v) && v.length > 0) return k;
+					}
+				}
+				return fallbackScope;
+			};
+
 			const openGroupEditor = (groupId: any = null, presetScope: any = scopeFilter, presetSelected: any = null) => {
-				const targetScope = typeof presetScope === "string" && presetScope !== "" ? presetScope : scopeFilter;
 				const existing = groupId !== null && groupId !== undefined ? groupsList.find((g) => g.id === groupId) : undefined;
+				const baseScope = typeof presetScope === "string" && presetScope !== "" ? presetScope : scopeFilter;
+				const targetScope = presetSelected !== null ? baseScope : bestScopeForGroup(existing, baseScope);
 				const initialNames = presetSelected !== null
 					? [...presetSelected]
-					: (Array.isArray(existing?.scopes?.[targetScope]) ? existing.scopes[targetScope] : []);
+					: (existing !== undefined ? groupNamesInScope(existing, targetScope) : []);
 				setGroupEditor({
 					groupId: existing !== undefined ? existing.id : null,
 					name: existing !== undefined ? existing.name : "",
@@ -2595,9 +2832,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 					names: [...editor.selected]
 				})).then((snapshot) => {
 					setGroupsList(Array.isArray(snapshot?.groups) ? snapshot.groups : []);
-					setPaneMode("groups");
-					if (editor.scope === scopeFilter) setGroupFilter(trimmed);
-					setProviderFilter("all");
+					if (normalizeScopeKey(editor.scope) === scopeNorm) setGroupFilter(trimmed);
 					setGroupEditor(null);
 					reloadAfterHot();
 				}, (error) => {
@@ -2633,7 +2868,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			};
 
 			const moveSkillsToWorkspace = (targetKey: string, names: string[]) => {
-				if (names.length === 0 || targetKey === scopeFilter) return;
+				if (names.length === 0 || normalizeScopeKey(targetKey) === scopeNorm) return;
 				const currentByName = new Map(scoped.map((s) => [s.name, s]));
 				const editableNames = names.filter((n) => {
 					const s = currentByName.get(n);
@@ -2654,7 +2889,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 					const done = results.filter((r) => r && r.ok !== false).map((r) => r.name);
 					const moved = done.length > 0 ? done : editableNames;
 					setListState((prev) => (prev.status === "ready"
-						? { status: "ready", skills: prev.skills.filter((s) => !(scopeOf(s) === scopeFilter && moved.includes(s.name))) }
+						? { status: "ready", skills: prev.skills.filter((s) => !(normalizeScopeKey(scopeOf(s)) === scopeNorm && moved.includes(s.name))) }
 						: prev));
 					const targetName = labelOf(targetKey);
 					showToast(skippedCount > 0
@@ -2804,7 +3039,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 					const msg = summarizeAdd(result);
 					setAdding({ status: "ok", message: msg });
 					showToast(msg);
-					if (targetScope !== scopeFilter) setScopeFilter(targetScope);
+					if (normalizeScopeKey(targetScope) !== scopeNorm) setScopeFilter(targetScope);
 					setTimeout(() => setRequest((v) => v + 1), 650);
 				}, (error) => {
 					setAdding({ status: "error", message: cleanHostError(error) });
@@ -3031,14 +3266,15 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 				}, "dir:" + folder.path);
 			};
 
-			// ── 左侧目录栏 ────────────────────────────────────────────────
-			const otherWorkspaces = workspaceEntries.filter((w) => w.key !== scopeFilter);
+			// ── 左侧目录栏（清爽 3 行头部 + 筛选/操作浮层）────────────────────
+			const otherWorkspaces = workspaceEntries.filter((w) => normalizeScopeKey(w.key) !== scopeNorm);
 			const selectedBatchSkills = scoped.filter((s) => selectedBatch.has(s.name));
 			const batchCounts = countOf(selectedBatchSkills);
 
 			const sidebarNode = (0, react_jsx_runtime.jsxs)("aside", {
 				className: sw.sidebar,
 				children: [
+					// 第 1 行：工作区切换 + 添加 + 筛选与操作浮层按钮
 					(0, react_jsx_runtime.jsxs)("div", {
 						className: sw.sideTop,
 						children: [
@@ -3051,7 +3287,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 										"aria-haspopup": "menu",
 										"aria-expanded": wsMenuOpen,
 										title: labelOf(scopeFilter),
-										onClick: () => setWsMenuOpen((v) => !v),
+										onClick: () => { setWsMenuOpen((v) => !v); setToolsMenuOpen(false); },
 										children: [
 											(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnLabel, children: labelOf(scopeFilter) }),
 											(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnCount, children: String(scoped.length) }),
@@ -3063,20 +3299,23 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 										className: c.scopeMenu,
 										role: "menu",
 										"aria-label": t("railWorkspaces"),
-										children: workspaceEntries.map((entry) => (0, react_jsx_runtime.jsxs)("button", {
-											type: "button",
-											role: "menuitemradio",
-											"aria-checked": scopeFilter === entry.key,
-											className: c.scopeMenuItem,
-											"data-active": scopeFilter === entry.key ? "true" : void 0,
-											title: entry.key === "global" ? entry.label : entry.key,
-											onClick: () => { setScopeFilter(entry.key); setWsMenuOpen(false); },
-											children: [
-												(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemLabel, children: entry.label }),
-												(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCount, children: String(entry.count) }),
-												scopeFilter === entry.key ? (0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCheck, children: hostIcon(primitiveIcon("IconCheckOutlineRegular"), 14, ICON_PATHS.check) }) : null
-											]
-										}, entry.key))
+										children: workspaceEntries.map((entry) => {
+											const isCur = normalizeScopeKey(entry.key) === scopeNorm;
+											return (0, react_jsx_runtime.jsxs)("button", {
+												type: "button",
+												role: "menuitemradio",
+												"aria-checked": isCur,
+												className: c.scopeMenuItem,
+												"data-active": isCur ? "true" : void 0,
+												title: entry.sub ?? entry.label,
+												onClick: () => { setScopeFilter(entry.key); setWsMenuOpen(false); },
+												children: [
+													(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemLabel, children: entry.label }),
+													(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCount, children: String(entry.count) }),
+													isCur ? (0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCheck, children: hostIcon(primitiveIcon("IconCheckOutlineRegular"), 14, ICON_PATHS.check) }) : null
+												]
+											}, entry.key);
+										})
 									}) : null
 								]
 							}),
@@ -3089,19 +3328,132 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 									setAdding({ status: "idle" });
 									setMode("import");
 									setMobileView("detail");
+									setToolsMenuOpen(false);
 								},
 								children: [skwSvg(14, SKW_ICONS.plus), t("addShort")]
 							}),
-							(0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								className: sw.iconBtn,
-								"aria-label": t("toolbarOpenFolder"),
-								title: t("toolbarOpenFolder"),
-								onClick: () => openSkillFolder(),
-								children: skwSvg(15, SKW_ICONS.folder)
+							(0, react_jsx_runtime.jsxs)("div", {
+								className: sw.popWrap,
+								children: [
+									(0, react_jsx_runtime.jsxs)("button", {
+										type: "button",
+										className: sw.iconBtn,
+										"aria-label": t("moreToolsBtn"),
+										"aria-expanded": toolsMenuOpen,
+										"data-active": toolsMenuOpen || hasExtraFilter ? "true" : void 0,
+										title: t("moreToolsBtn"),
+										onClick: () => { setToolsMenuOpen((v) => !v); setWsMenuOpen(false); },
+										children: [
+											skwSvg(15, SKW_ICONS.sliders),
+											hasExtraFilter ? (0, react_jsx_runtime.jsx)("span", { className: sw.filterDot }) : null
+										]
+									}),
+									toolsMenuOpen ? (0, react_jsx_runtime.jsx)("div", { className: c.scopeMenuOverlay, "aria-hidden": "true", onClick: () => setToolsMenuOpen(false) }) : null,
+									toolsMenuOpen ? (0, react_jsx_runtime.jsxs)("div", {
+										className: sw.popMenu,
+										role: "menu",
+										children: [
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: sw.popSection,
+												children: [
+													(0, react_jsx_runtime.jsx)("span", { className: sw.popHeading, children: t("popSectionFilter") }),
+													(0, react_jsx_runtime.jsxs)("div", {
+														className: sw.popRow,
+														children: [
+															(0, react_jsx_runtime.jsx)("span", { children: t("pluginSkillsToggle") }),
+															(0, react_jsx_runtime.jsx)("button", {
+																type: "button",
+																role: "switch",
+																className: c.switch,
+																"data-on": showPluginSkills ? "true" : void 0,
+																"aria-checked": showPluginSkills,
+																"aria-label": t("pluginSkillsToggle"),
+																onClick: () => toggleShowPluginSkills(!showPluginSkills),
+																children: (0, react_jsx_runtime.jsx)("span", { className: c.switchThumb })
+															})
+														]
+													}),
+													sourceOptions.length > 1 ? (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, {
+														children: [
+															(0, react_jsx_runtime.jsx)("span", { className: sw.popHeading, style: { marginTop: "4px" }, children: t("popSourceLabel") }),
+															(0, react_jsx_runtime.jsx)("div", {
+																className: sw.popChips,
+																children: sourceOptions.map((opt) => (0, react_jsx_runtime.jsxs)("button", {
+																	type: "button",
+																	className: sw.chip,
+																	"data-active": providerFilter === opt.key ? "true" : void 0,
+																	onClick: () => setProviderFilter(opt.key),
+																	children: [opt.label, (0, react_jsx_runtime.jsx)("span", { className: sw.chipCount, children: String(opt.count) })]
+																}, opt.key))
+															})
+														]
+													}) : null
+												]
+											}),
+											(0, react_jsx_runtime.jsx)("div", { className: sw.popDivider }),
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: sw.popSection,
+												children: [
+													(0, react_jsx_runtime.jsx)("span", { className: sw.popHeading, children: t("popSectionActions") }),
+													(0, react_jsx_runtime.jsxs)("button", {
+														type: "button",
+														className: sw.popItem,
+														disabled: scoped.length === 0,
+														onClick: () => {
+															setToolsMenuOpen(false);
+															if (batchMode) {
+																setBatchMode(false);
+																setSelectedBatch(new Set());
+															} else {
+																setBatchMode(true);
+															}
+														},
+														children: [
+															(0, react_jsx_runtime.jsx)("span", { children: batchMode ? t("popBatchExit") : t("popBatchEnter") }),
+															batchMode ? (0, react_jsx_runtime.jsx)("span", { className: sw.popItemMeta, children: String(selectedBatch.size) }) : null
+														]
+													}),
+													(0, react_jsx_runtime.jsxs)("button", {
+														type: "button",
+														className: sw.popItem,
+														disabled: visibleCounts.editable === 0 || bulkBusy,
+														onClick: () => {
+															setToolsMenuOpen(false);
+															applyBulkToggle(filtered);
+														},
+														children: [
+															(0, react_jsx_runtime.jsx)("span", { children: allEditableOn ? t("groupBulkOff") : t("groupBulkOn") }),
+															(0, react_jsx_runtime.jsx)("span", { className: sw.popItemMeta, children: visibleCounts.on + "/" + visibleCounts.total })
+														]
+													}),
+													(0, react_jsx_runtime.jsx)("button", {
+														type: "button",
+														className: sw.popItem,
+														onClick: () => {
+															setToolsMenuOpen(false);
+															openGroupEditor(activeGroupObj?.id ?? null, scopeFilter);
+														},
+														children: (0, react_jsx_runtime.jsx)("span", { children: t("popManageGroups") })
+													}),
+													(0, react_jsx_runtime.jsx)("button", {
+														type: "button",
+														className: sw.popItem,
+														onClick: () => {
+															setToolsMenuOpen(false);
+															openSkillFolder();
+														},
+														children: (0, react_jsx_runtime.jsx)("span", { children: t("toolbarOpenFolder") })
+													})
+												]
+											})
+										]
+									}) : null
+								]
 							})
 						]
 					}),
+
+					// 第 2 行：搜索框
 					(0, react_jsx_runtime.jsxs)("div", {
 						className: sw.sideSearch,
 						children: [
@@ -3124,70 +3476,75 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 							}) : null
 						]
 					}),
-					(0, react_jsx_runtime.jsxs)("div", {
-						className: sw.sideControls,
-						children: [
-							(0, react_jsx_runtime.jsxs)("div", {
-								className: sw.seg,
-								children: [
-									(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.segBtn, "data-active": paneMode === "groups" ? "true" : void 0, onClick: () => setPaneMode("groups"), children: t("paneGroups") }),
-									(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.segBtn, "data-active": paneMode === "provider" ? "true" : void 0, onClick: () => setPaneMode("provider"), children: t("paneSources") })
-								]
-							}),
-							(0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								className: sw.togglePill,
-								"data-active": showPluginSkills ? "true" : void 0,
-								"aria-pressed": showPluginSkills,
-								title: t("pluginSkillsToggleHint"),
-								onClick: () => toggleShowPluginSkills(!showPluginSkills),
-								children: t("pluginSkillsShort")
-							}),
-							(0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								className: sw.togglePill,
-								style: { marginLeft: "auto" },
-								"data-active": batchMode ? "true" : void 0,
-								"aria-pressed": batchMode,
-								disabled: scoped.length === 0,
-								onClick: () => {
-									if (batchMode) {
-										setBatchMode(false);
-										setSelectedBatch(new Set());
-										setBatchGroupMenuOpen(false);
-										setBatchMoveMenuOpen(false);
-									} else {
-										setBatchMode(true);
-									}
-								},
-								children: t("batchToggle")
-							})
-						]
-					}),
+
+					// 第 3 行：清爽分组 Chip 条（展示全部已有分组，不再隐藏跨工作区分组）
 					(0, react_jsx_runtime.jsxs)("div", {
 						className: sw.sideChips,
 						children: [
-							filterChips.map((chip) => (0, react_jsx_runtime.jsxs)("button", {
+							(0, react_jsx_runtime.jsxs)("button", {
 								type: "button",
 								className: sw.chip,
-								"data-active": activeChipKey === chip.key ? "true" : void 0,
-								onClick: () => {
-									if (paneMode === "provider") setProviderFilter(chip.key);
-									else setGroupFilter(chip.key);
-								},
-								children: [chip.label, (0, react_jsx_runtime.jsx)("span", { className: sw.chipCount, children: String(chip.count) })]
-							}, paneMode + ":" + chip.key)),
-							paneMode === "groups" ? (0, react_jsx_runtime.jsx)("button", {
+								"data-active": groupFilter === "all" ? "true" : void 0,
+								onClick: () => setGroupFilter("all"),
+								children: [t("groupAll"), (0, react_jsx_runtime.jsx)("span", { className: sw.chipCount, children: String(scoped.length) })]
+							}),
+							orderedGroups.map((grp) => {
+								const cnt = membersOfGroup(grp).length;
+								const others = cnt === 0 ? otherScopesOfGroup(grp) : [];
+								const tip = others.length > 0
+									? t("groupOtherScopesHint").replace("{list}", others.map((o) => o.label + " (" + o.count + ")").join("、"))
+									: grp.name;
+								return (0, react_jsx_runtime.jsxs)("button", {
+									type: "button",
+									className: sw.chip,
+									"data-active": groupFilter === grp.name ? "true" : void 0,
+									"data-muted": cnt === 0 && groupFilter !== grp.name ? "true" : void 0,
+									title: tip,
+									onClick: () => setGroupFilter(grp.name),
+									children: [grp.name, (0, react_jsx_runtime.jsx)("span", { className: sw.chipCount, children: String(cnt) })]
+								}, grp.id);
+							}),
+							showUngrouped ? (0, react_jsx_runtime.jsxs)("button", {
+								type: "button",
+								className: sw.chip,
+								"data-active": groupFilter === "" ? "true" : void 0,
+								onClick: () => setGroupFilter(""),
+								children: [t("paneUngrouped"), (0, react_jsx_runtime.jsx)("span", { className: sw.chipCount, children: String(ungroupedCount) })]
+							}) : null,
+							(0, react_jsx_runtime.jsx)("button", {
 								type: "button",
 								className: sw.chip,
 								title: t("groupNew"),
 								"aria-label": t("groupNew"),
 								onClick: () => openGroupEditor(null, scopeFilter),
 								children: "+"
-							}) : null
+							})
 						]
 					}),
-					filtered.length > 0 || activeGroupObj !== undefined ? (0, react_jsx_runtime.jsxs)("div", {
+
+					// 仅当存在激活的额外筛选条件时显示可一键关闭的胶囊提示
+					!showPluginSkills || providerFilter !== "all" ? (0, react_jsx_runtime.jsxs)("div", {
+						className: sw.activeFilters,
+						children: [
+							!showPluginSkills ? (0, react_jsx_runtime.jsxs)("span", {
+								className: sw.activeFilterPill,
+								children: [
+									t("filterPluginHiddenChip"),
+									(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.activeFilterX, "aria-label": t("pluginSkillsToggle"), onClick: () => toggleShowPluginSkills(true), children: "×" })
+								]
+							}) : null,
+							providerFilter !== "all" ? (0, react_jsx_runtime.jsxs)("span", {
+								className: sw.activeFilterPill,
+								children: [
+									t("filterSourceChip").replace("{source}", providerLabelOf(providerFilter)),
+									(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.activeFilterX, "aria-label": t("clearSearch"), onClick: () => setProviderFilter("all"), children: "×" })
+								]
+							}) : null
+						]
+					}) : null,
+
+					// 仅当选中自定义分组时出现一行精简的分组管理操作
+					activeGroupObj !== undefined ? (0, react_jsx_runtime.jsxs)("div", {
 						className: sw.sideSubBar,
 						children: [
 							(0, react_jsx_runtime.jsx)("span", { children: t("enabledRatio").replace("{on}", String(visibleCounts.on)).replace("{total}", String(visibleCounts.total)) }),
@@ -3201,16 +3558,17 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 										onClick: () => applyBulkToggle(filtered),
 										children: allEditableOn ? t("groupBulkOff") : t("groupBulkOn")
 									}) : null,
-									activeGroupObj !== undefined ? (0, react_jsx_runtime.jsx)("button", {
+									(0, react_jsx_runtime.jsx)("button", {
 										type: "button",
 										className: sw.linkBtn,
 										onClick: () => openGroupEditor(activeGroupObj.id, scopeFilter),
 										children: t("paneEditGroup")
-									}) : null
+									})
 								]
 							})
 						]
 					}) : null,
+
 					shellNotice !== null ? (0, react_jsx_runtime.jsx)("div", {
 						className: sw.sideAlerts,
 						children: (0, react_jsx_runtime.jsxs)("div", {
@@ -3222,41 +3580,41 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 							]
 						})
 					}) : null,
+
 					(0, react_jsx_runtime.jsx)("div", {
 						className: sw.list,
 						children: listState.status === "loading"
 							? (0, react_jsx_runtime.jsx)("p", { className: sw.sideEmpty, children: t("loading") })
 							: listState.status === "error"
-								? (0, react_jsx_runtime.jsxs)("div", {
+								? (0, react_jsx_runtime.jsx)("div", {
 									className: sw.sideAlerts,
-									children: [
-										(0, react_jsx_runtime.jsxs)("div", {
-											className: sw.alert,
-											"data-kind": "error",
-											children: [
-												(0, react_jsx_runtime.jsx)("span", { className: sw.alertText, children: t("error") }),
-												(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.linkBtn, onClick: refresh, children: t("retry") })
-											]
-										})
-									]
+									children: (0, react_jsx_runtime.jsxs)("div", {
+										className: sw.alert,
+										"data-kind": "error",
+										children: [
+											(0, react_jsx_runtime.jsx)("span", { className: sw.alertText, children: t("error") }),
+											(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.linkBtn, onClick: refresh, children: t("retry") })
+										]
+									})
 								})
 								: filtered.length === 0
 									? (0, react_jsx_runtime.jsx)("p", {
 										className: sw.sideEmpty,
 										children: querying
 											? t("emptySearch")
-											: scoped.length === 0 && hiddenPluginCount > 0
-												? t("pluginSkillsHidden").replace("{count}", String(hiddenPluginCount))
-												: scoped.length === 0
-													? t("emptyScope")
-													: paneMode === "provider"
-														? t("emptyProvider")
-														: t("groupEmpty")
+											: activeGroupObj !== undefined
+												? t("groupEmptyInScope").replace("{name}", activeGroupObj.name).replace("{scope}", labelOf(scopeFilter))
+												: scoped.length === 0 && hiddenPluginCount > 0
+													? t("pluginSkillsHidden").replace("{count}", String(hiddenPluginCount))
+													: scoped.length === 0
+														? t("emptyScope")
+														: t("emptyProvider")
 									})
 									: (querying
 										? filtered.map(renderSkillRow)
 										: [...treeRoot.folders.values()].map(renderFolderNode).concat(treeRoot.skills.map(renderSkillRow)))
 					}),
+
 					batchMode ? (0, react_jsx_runtime.jsxs)("div", {
 						className: sw.batchDock,
 						children: [
@@ -3264,14 +3622,25 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 								className: sw.batchHead,
 								children: [
 									(0, react_jsx_runtime.jsx)("span", { children: t("batchSelected").replace("{count}", String(selectedBatch.size)) }),
-									(0, react_jsx_runtime.jsx)("button", {
-										type: "button",
-										className: sw.linkBtn,
-										onClick: () => {
-											if (selectedBatch.size === filtered.length && filtered.length > 0) setSelectedBatch(new Set());
-											else setSelectedBatch(new Set(filtered.map((s) => s.name)));
-										},
-										children: selectedBatch.size === filtered.length && filtered.length > 0 ? t("selectNone") : t("migrateSelectAll")
+									(0, react_jsx_runtime.jsxs)("span", {
+										className: sw.sideSubActions,
+										children: [
+											(0, react_jsx_runtime.jsx)("button", {
+												type: "button",
+												className: sw.linkBtn,
+												onClick: () => {
+													if (selectedBatch.size === filtered.length && filtered.length > 0) setSelectedBatch(new Set());
+													else setSelectedBatch(new Set(filtered.map((s) => s.name)));
+												},
+												children: selectedBatch.size === filtered.length && filtered.length > 0 ? t("selectNone") : t("migrateSelectAll")
+											}),
+											(0, react_jsx_runtime.jsx)("button", {
+												type: "button",
+												className: sw.linkBtn,
+												onClick: () => { setBatchMode(false); setSelectedBatch(new Set()); },
+												children: t("migrateCancel")
+											})
+										]
 									})
 								]
 							}),
@@ -3312,7 +3681,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 														},
 														children: t("batchGroupNew")
 													}),
-													scopeGroupRows.map((g) => (0, react_jsx_runtime.jsx)("button", {
+													orderedGroups.map((g) => (0, react_jsx_runtime.jsx)("button", {
 														type: "button",
 														className: sw.inlineMenuItem,
 														onClick: () => {
@@ -3373,7 +3742,14 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 				]
 			});
 
-			// ── 右侧内容：1) 导入技能工作室 ─────────────────────────────────
+			// ── 右侧内容：1) 导入技能工作室（使用自定义主题下拉 SkillSelect）───
+			const importSelectOptions = workspaceEntries.map((entry) => ({
+				value: entry.key,
+				label: entry.label,
+				sub: entry.sub,
+				count: entry.count
+			}));
+
 			const renderImportWorkspace = () => (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, {
 				children: [
 					(0, react_jsx_runtime.jsx)("div", {
@@ -3412,14 +3788,11 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 											className: c.field,
 											children: [
 												(0, react_jsx_runtime.jsx)("label", { className: c.fieldLabel, children: t("importTargetLabel") }),
-												(0, react_jsx_runtime.jsx)("select", {
-													className: c.select,
+												(0, react_jsx_runtime.jsx)(SkillSelect, {
 													value: importTargetScope,
-													onChange: (e) => setImportTargetScope(e.target.value),
-													children: workspaceEntries.map((entry) => (0, react_jsx_runtime.jsx)("option", {
-														value: entry.key,
-														children: entry.key === "global" ? entry.label : entry.label + " — " + entry.key
-													}, entry.key))
+													options: importSelectOptions,
+													ariaLabel: t("importTargetLabel"),
+													onChange: (nextScope) => setImportTargetScope(nextScope)
 												})
 											]
 										}),
@@ -3490,13 +3863,13 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 				const whenText = (typeof body?.skill?.whenToUse === "string" && body.skill.whenToUse !== "")
 					? body.skill.whenToUse
 					: (typeof skill.whenToUse === "string" ? skill.whenToUse : "");
-				const skillGroups = scopeGroupRows.filter((g) => Array.isArray(g.scopes?.[scopeFilter]) && g.scopes[scopeFilter].includes(skill.name));
-				const availableGroups = scopeGroupRows.filter((g) => !skillGroups.some((sg) => sg.id === g.id));
+				const skillGroups = orderedGroups.filter((g) => groupNamesInScope(g, scopeFilter).includes(skill.name));
+				const availableGroups = orderedGroups.filter((g) => !skillGroups.some((sg) => sg.id === g.id));
 				const sourceBadge = skill.pluginProvided === true
 					? t("panePluginProvided")
 					: (skill.source === "bundled" || skill.source === "runtime")
 						? t("badgeBuiltin")
-						: (typeof skill.provider === "string" && skill.provider !== "" ? skill.provider : t("badgeLocal"));
+						: providerLabelOf(providerKeyOf(skill));
 
 				return (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, {
 					children: [
@@ -3565,7 +3938,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 							children: (0, react_jsx_runtime.jsxs)("div", {
 								className: sw.wsInner,
 								children: [
-									// 简介、触发说明与就地分组标签
 									(0, react_jsx_runtime.jsxs)("section", {
 										className: sw.card,
 										children: [
@@ -3637,7 +4009,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 										]
 									}),
 
-									// SKILL.md 舒适阅读器（阅读视图 / Markdown 源码切换）
 									(0, react_jsx_runtime.jsxs)("section", {
 										className: sw.docCard,
 										children: [
@@ -3711,7 +4082,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 										]
 									}),
 
-									// 底部危险操作区（仅可编辑技能显示；删除支持 Toast 撤销）
 									editable ? (0, react_jsx_runtime.jsx)("section", {
 										className: sw.card,
 										"data-danger": "true",
@@ -3743,48 +4113,67 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 				});
 			};
 
-			// ── 右侧内容：3) 空态画布 ─────────────────────────────────────
-			const renderEmptyWorkspace = () => (0, react_jsx_runtime.jsxs)("div", {
-				className: sw.emptyCanvas,
-				children: [
-					(0, react_jsx_runtime.jsx)("span", { className: sw.dropIcon, children: skwSvg(22, SKW_ICONS.skill) }),
-					(0, react_jsx_runtime.jsx)("h3", {
-						className: sw.dropTitle,
-						children: querying
-							? t("emptySearch")
-							: scoped.length === 0 && hiddenPluginCount > 0
-								? t("pluginSkillsHidden").replace("{count}", String(hiddenPluginCount))
-								: t("emptyCanvasTitle")
-					}),
-					(0, react_jsx_runtime.jsx)("p", { className: sw.dropDesc, children: t("emptyCanvasDesc") }),
-					(0, react_jsx_runtime.jsxs)("div", {
-						className: sw.dropBtns,
-						children: [
-							querying ? (0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.btn, onClick: () => setQuery(""), children: t("clearSearch") }) : null,
-							scoped.length === 0 && hiddenPluginCount > 0 ? (0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.btn, onClick: () => toggleShowPluginSkills(true), children: t("pluginSkillsToggle") }) : null,
-							(0, react_jsx_runtime.jsxs)("button", {
-								type: "button",
-								className: sw.primaryBtn,
-								onClick: () => {
-									setImportTargetScope(scopeFilter);
-									setAdding({ status: "idle" });
-									setMode("import");
-								},
-								children: [skwSvg(14, SKW_ICONS.plus), t("addButton")]
-							})
-						]
-					})
-				]
-			});
+			// ── 右侧内容：3) 空态画布（含跨工作区分组直达引导）───────────────
+			const renderEmptyWorkspace = () => {
+				const otherScopes = activeGroupObj !== undefined ? otherScopesOfGroup(activeGroupObj) : [];
+				const titleText = querying
+					? t("emptySearch")
+					: activeGroupObj !== undefined
+						? t("groupEmptyInScope").replace("{name}", activeGroupObj.name).replace("{scope}", labelOf(scopeFilter))
+						: scoped.length === 0 && hiddenPluginCount > 0
+							? t("pluginSkillsHidden").replace("{count}", String(hiddenPluginCount))
+							: t("emptyCanvasTitle");
+				const descText = activeGroupObj !== undefined && otherScopes.length > 0
+					? t("groupOtherScopesHint").replace("{list}", otherScopes.map((o) => o.label + " (" + o.count + "：" + o.names.slice(0, 3).join("、") + (o.names.length > 3 ? "…" : "") + ")").join("；"))
+					: t("emptyCanvasDesc");
+
+				return (0, react_jsx_runtime.jsxs)("div", {
+					className: sw.emptyCanvas,
+					children: [
+						(0, react_jsx_runtime.jsx)("span", { className: sw.dropIcon, children: skwSvg(22, SKW_ICONS.skill) }),
+						(0, react_jsx_runtime.jsx)("h3", { className: sw.dropTitle, children: titleText }),
+						(0, react_jsx_runtime.jsx)("p", { className: sw.dropDesc, children: descText }),
+						(0, react_jsx_runtime.jsxs)("div", {
+							className: sw.dropBtns,
+							children: [
+								querying ? (0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.btn, onClick: () => setQuery(""), children: t("clearSearch") }) : null,
+								activeGroupObj !== undefined ? otherScopes.map((o) => (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: sw.primaryBtn,
+									onClick: () => setScopeFilter(o.scopeKey),
+									children: t("groupSwitchToScope").replace("{ws}", o.label)
+								}, o.scopeKey)) : null,
+								activeGroupObj !== undefined ? (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: sw.btn,
+									onClick: () => openGroupEditor(activeGroupObj.id, scopeFilter),
+									children: t("paneEditGroup")
+								}) : null,
+								scoped.length === 0 && hiddenPluginCount > 0 ? (0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.btn, onClick: () => toggleShowPluginSkills(true), children: t("pluginSkillsToggle") }) : null,
+								activeGroupObj === undefined ? (0, react_jsx_runtime.jsxs)("button", {
+									type: "button",
+									className: sw.primaryBtn,
+									onClick: () => {
+										setImportTargetScope(scopeFilter);
+										setAdding({ status: "idle" });
+										setMode("import");
+									},
+									children: [skwSvg(14, SKW_ICONS.plus), t("addButton")]
+								}) : null
+							]
+						})
+					]
+				});
+			};
 
 			// ── 弹窗与浮动 Toast ──────────────────────────────────────────
 			const membersOfGroupById = (groupId, scopeKey) => {
 				if (groupId === null || groupId === undefined) return [];
 				const grp = groupsList.find((g) => g.id === groupId);
-				return Array.isArray(grp?.scopes?.[scopeKey]) ? grp.scopes[scopeKey] : [];
+				return grp !== undefined ? groupNamesInScope(grp, scopeKey) : [];
 			};
-			const groupEditorSkills = groupEditor !== null ? skills.filter((s) => scopeOf(s) === groupEditor.scope) : [];
-			const migratorSkills = migrator !== null ? skills.filter((s) => scopeOf(s) === migrator.from) : [];
+			const groupEditorSkills = groupEditor !== null ? skills.filter((s) => normalizeScopeKey(scopeOf(s)) === normalizeScopeKey(groupEditor.scope)) : [];
+			const migratorSkills = migrator !== null ? skills.filter((s) => normalizeScopeKey(scopeOf(s)) === normalizeScopeKey(migrator.from)) : [];
 
 			const toastNode = (0, react_jsx_runtime.jsxs)("div", {
 				className: c.toast,
@@ -3863,7 +4252,19 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 						options: wsOptions,
 						groups: groupsList,
 						groupId: groupEditor.groupId,
-						setGroupId: (value, presetName) => setGroupEditor((prev) => (prev === null ? prev : { ...prev, groupId: value, name: value === null ? "" : presetName, selected: new Set(membersOfGroupById(value, prev.scope)), error: null })),
+						setGroupId: (value, presetName) => setGroupEditor((prev) => {
+							if (prev === null) return prev;
+							const grp = value !== null ? groupsList.find((g) => g.id === value) : undefined;
+							const nextScope = grp !== undefined ? bestScopeForGroup(grp, prev.scope) : prev.scope;
+							return {
+								...prev,
+								groupId: value,
+								name: value === null ? "" : presetName,
+								scope: nextScope,
+								selected: new Set(value === null ? [] : membersOfGroupById(value, nextScope)),
+								error: null
+							};
+						}),
 						name: groupEditor.name,
 						setName: (value) => setGroupEditor((prev) => (prev === null ? prev : { ...prev, name: value, error: null })),
 						scope: groupEditor.scope,
