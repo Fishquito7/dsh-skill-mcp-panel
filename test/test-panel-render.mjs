@@ -1876,5 +1876,219 @@ const renderChild = (element) => {
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
+// ── 21. MCP 架构重构 UI 验证（manager 托管 / 插件只读 / 全局层 / on-demand / Bearer->None 清理 / OAuth 链接与取消）──
+{
+  const savedPayloads = [];
+  const restarted = [];
+  const migrated = [];
+  const cancelledFlows = [];
+  const v2Servers = [
+    {
+      serverName: "figma",
+      source: "manager",
+      layer: "profile",
+      readOnly: false,
+      registeredByPlugin: false,
+      transport: "streamable-http",
+      url: "https://mcp.figma.com/mcp",
+      enabled: true,
+      disabledExpr: false,
+      toolLoading: "on-demand",
+      catalogDescriptionMaxLength: 120,
+      headerKeys: [],
+      envKeys: [],
+      oauthConfig: { credentialKey: "mcp-client/figma", scope: "files:read" },
+      oauth: { mode: "native-manager", connected: true, credentialKey: "mcp-client/figma" },
+      runtimeStatus: { phase: "connected", toolCount: 5 },
+      fiberPhase: "ready",
+      toolCount: 5
+    },
+    {
+      serverName: "builtin-git",
+      source: "manager",
+      layer: "profile",
+      readOnly: true,
+      registeredByPlugin: true,
+      transport: "stdio",
+      command: "git-mcp",
+      enabled: true,
+      disabledExpr: false,
+      toolLoading: "eager",
+      headerKeys: [],
+      envKeys: [],
+      runtimeStatus: { phase: "connected", toolCount: 3 },
+      fiberPhase: "ready",
+      toolCount: 3
+    },
+    {
+      serverName: "home-legacy",
+      source: "client",
+      layer: "home",
+      entryId: "panel-mcp-home-legacy",
+      readOnly: false,
+      transport: "streamable-http",
+      url: "https://legacy.example.com/mcp",
+      enabled: true,
+      disabledExpr: false,
+      toolLoading: "eager",
+      headerKeys: ["Authorization"],
+      envKeys: [],
+      oauth: { mode: "legacy", connected: true, canMigrateToNative: true },
+      fiberPhase: "ready",
+      toolCount: 2
+    }
+  ];
+  const v2Face = {
+    ...mcpFace,
+    listMcp: async () => ({
+      patch: { path: "C:/profile/cordis.patch.yml", ok: true, foreign: [] },
+      homePatch: { path: "C:/home/cordis.patch.yml", exists: true, ok: false, error: "YAML syntax err" },
+      capabilities: {
+        hasManager: true,
+        nativeOAuth: true,
+        toolLoading: true,
+        clientSupportsNativeOAuth: true,
+        managerSupportsNativeOAuth: true,
+        recommendedTarget: "manager"
+      },
+      servers: v2Servers,
+      externalServers: []
+    }),
+    saveMcp: async (input, previousServerName, previousEntryId, extra) => {
+      savedPayloads.push({ input, previousServerName, previousEntryId, extra });
+      return { server: v2Servers[2], reconciled: true };
+    },
+    restartMcp: async (payload) => { restarted.push(payload); return { ok: true, serverName: payload.serverName }; },
+    migrateMcp: async (payload) => { migrated.push(payload); return { ok: true, server: v2Servers[0], message: "ok" }; },
+    oauthStart: async (payload) => ({
+      flowId: "flow-ui-cancel",
+      authUrl: "https://auth.figma.com/oauth?state=xyz",
+      redirectUri: "",
+      expiresInSeconds: 300,
+      mode: "native",
+      phase: "waiting-browser"
+    }),
+    oauthPoll: async () => ({ status: "pending", phase: "waiting-browser", authUrl: "https://auth.figma.com/oauth?state=xyz" }),
+    oauthCancel: async (payload) => { cancelledFlows.push(payload); return { cancelled: true }; },
+    listMcpTools: async (payload) => ({
+      serverName: payload.serverName,
+      connected: true,
+      toolLoading: payload.serverName === "figma" ? "on-demand" : "eager",
+      loaderToolName: payload.serverName === "figma" ? "mcp__figma__load_tools" : undefined,
+      loaderDisabled: false,
+      tools: payload.serverName === "figma"
+        ? [{ name: "mcp__figma__load_tools", description: "Load tools on demand" }]
+        : [{ name: "mcp__home-legacy__ping", description: "Ping" }],
+      disabled: []
+    })
+  };
+
+  reset(skills, "mcp");
+  let view = await mount(v2Face);
+
+  check("MCP 列表渲染全局层错误横幅且不阻断 Profile 卡片", () => {
+    const notices = byClass(view.section, "SKV_noticeText").map((n) => String(n.props.children));
+    assert(notices.some((txt) => txt.includes("YAML syntax err")), "missing homePatch error notice: " + JSON.stringify(notices));
+    const names = byClass(view.section, "MCP_name").map((n) => n.props.children);
+    assert(names.includes("figma") && names.includes("builtin-git") && names.includes("home-legacy"), "expected all 3 cards: " + JSON.stringify(names));
+  });
+
+  check("卡片区分托管/插件注册/全局层/按需加载徽章，插件注册项只读且隐藏编辑删除", () => {
+    const cards = byClass(view.section, "MCP_card");
+    const cardByName = (name) => cards.find((c) => byClass(c, "MCP_name")[0]?.props.children === name);
+
+    const figmaCard = cardByName("figma");
+    const figmaBadges = byClass(figmaCard, "MCP_badge").map((n) => n.props.children);
+    assert(figmaBadges.includes("manager") && figmaBadges.includes("按需"), "expected manager + on-demand badges, got " + JSON.stringify(figmaBadges));
+    assert(byClass(figmaCard, "MCP_endpoint")[0]?.props.children === "https://mcp.figma.com/mcp", "endpoint preview missing");
+    const figmaRestart = findAll(figmaCard, (n) => n.type === "button" && n.props.children === "重启")[0];
+    assert(figmaRestart !== undefined, "manager card should show Restart button");
+
+    const pluginCard = cardByName("builtin-git");
+    const pluginBadges = byClass(pluginCard, "MCP_badge").map((n) => n.props.children);
+    assert(pluginBadges.includes("插件注册"), "expected plugin-registered badge, got " + JSON.stringify(pluginBadges));
+    const pluginBtns = findAll(pluginCard, (n) => n.type === "button").map((n) => n.props.children);
+    const pluginGear = findAll(pluginCard, (n) => n.type === "button" && n.props["aria-label"] === "编辑 MCP 服务器");
+    assert(pluginGear.length === 0 && !pluginBtns.includes("删除") && !pluginBtns.includes("原文"), "read-only plugin card must hide edit/raw/delete: " + JSON.stringify(pluginBtns));
+    const pluginSwitch = findAll(pluginCard, (n) => n.props?.role === "switch")[0];
+    assert(pluginSwitch?.props.disabled === true, "read-only plugin switch must be disabled");
+
+    const homeCard = cardByName("home-legacy");
+    const homeBadges = byClass(homeCard, "MCP_badge").map((n) => n.props.children);
+    assert(homeBadges.includes("全局层"), "expected home layer badge, got " + JSON.stringify(homeBadges));
+  });
+
+  // 点击 manager 卡片的「重启」按钮
+  const figmaCardNow = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
+  findAll(figmaCardNow, (n) => n.type === "button" && n.props.children === "重启")[0].props.onClick();
+  await flush();
+  check("点击 manager 卡片「重启」调用 restartMcp", () => {
+    assert(restarted.some((r) => r.serverName === "figma"), "restartMcp not called: " + JSON.stringify(restarted));
+  });
+
+  // 打开 on-demand 服务器工具面板：应展示按需加载说明并标出 data-expanded="true"
+  view = await mount(v2Face);
+  const figmaCard2 = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
+  findAll(figmaCard2, (n) => n.type === "button" && n.props.children === "工具")[0].props.onClick();
+  await flush();
+  view = await mount(v2Face);
+  check("on-demand 服务器展开工具面板时显示按需加载说明横幅且卡片占满整行", () => {
+    const figmaExpanded = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
+    assert(figmaExpanded?.props["data-expanded"] === "true", "expanded card should set data-expanded=true");
+    const bannerTexts = byClass(figmaExpanded, "SKV_noticeText").map((n) => String(n.props.children));
+    assert(bannerTexts.some((h) => h.includes("load_tools") || h.includes("按需")), "expected on-demand tools banner, got " + JSON.stringify(bannerTexts));
+  });
+
+  // 编辑 home-legacy：切到 authMode="none" 并保存，必须显式发送 Authorization: null 与 oauth: null；且弹窗里应提供迁移按钮
+  const homeCard2 = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "home-legacy");
+  findAll(homeCard2, (n) => n.type === "button" && n.props["aria-label"] === "编辑 MCP 服务器")[0].props.onClick();
+  view = await mount(v2Face);
+  let editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
+  let editTree = renderChild(editDlg).tree;
+  check("旧版 client OAuth 行编辑弹窗展示迁移到托管与迁移到原生 OAuth 按钮", () => {
+    const btns = findAll(editTree, (n) => n.type === "button").map((n) => n.props.children);
+    assert(btns.some((b) => typeof b === "string" && b.includes("迁移到")), "expected migration buttons, got " + JSON.stringify(btns));
+  });
+  // 点「无」再点「保存」
+  findAll(editTree, (n) => n.type === "button" && n.props.children === "无")[0].props.onClick();
+  view = await mount(v2Face);
+  editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
+  editTree = renderChild(editDlg).tree;
+  findAll(editTree, (n) => n.type === "button" && n.props.children === "保存")[0].props.onClick();
+  await flush();
+  check("切换「无」并保存时显式清除已有 Authorization 头并携带全局层上下文", () => {
+    const p = savedPayloads[savedPayloads.length - 1];
+    assert(p !== undefined, "saveMcp was not called");
+    assert(p.input.headers?.Authorization === null, "expected Authorization: null, got " + JSON.stringify(p.input.headers));
+    assert(p.extra?.previousLayer === "home" && p.extra?.previousSource === "client", "expected layer/source extra, got " + JSON.stringify(p.extra));
+  });
+
+  // 打开 figma 编辑弹窗，触发「重新认证」后应展示可点击/复制的 authUrl 与「取消授权」按钮，点取消调用 oauthCancel
+  reset(skills, "mcp");
+  view = await mount(v2Face);
+  const figmaCard3 = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
+  findAll(figmaCard3, (n) => n.type === "button" && n.props["aria-label"] === "编辑 MCP 服务器")[0].props.onClick();
+  view = await mount(v2Face);
+  editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
+  editTree = renderChild(editDlg).tree;
+  findAll(editTree, (n) => n.type === "button" && n.props.children === "重新认证")[0].props.onClick();
+  await flush();
+  view = await mount(v2Face);
+  editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
+  editTree = renderChild(editDlg).tree;
+  check("OAuth 授权进行中展示可点击授权链接、复制按钮和取消授权按钮", () => {
+    const links = findAll(editTree, (n) => n.type === "a");
+    assert(links.some((a) => a.props.href === "https://auth.figma.com/oauth?state=xyz"), "authUrl <a> link missing");
+    const cancelBtn = findAll(editTree, (n) => n.type === "button" && n.props.children === "取消授权")[0];
+    assert(cancelBtn !== undefined, "oauthCancel button missing");
+    cancelBtn.props.onClick();
+  });
+  await flush();
+  check("点击「取消授权」调用 oauthCancel 终止流程", () => {
+    assert(cancelledFlows.some((c) => c.flowId === "flow-ui-cancel"), "oauthCancel not called: " + JSON.stringify(cancelledFlows));
+  });
+  store.delete("dsh-skill-mcp-panel:last-tab");
+}
+
 console.log("\n" + (failures === 0 ? "ALL HARNESS CHECKS PASSED" : failures + " harness check(s) FAILED"));
 process.exit(failures === 0 ? 0 : 1);

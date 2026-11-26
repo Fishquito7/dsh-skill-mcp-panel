@@ -19,7 +19,7 @@
 A DSH plugin that brings **skill** and **MCP server** management into the DSH web home sidebar — click Skill / MCP in the left column and the center main area switches to a full panel (not a modal, not a tab in the Settings dialog), and changes take effect immediately. The package also ships the unified `dsh-panel` command: everything the panels can do, plus cross-profile upgrades.
 
 - 🗂️ **Skill management** — list and preview installed skills, search, workspace split and group filters, expand a card to read the full content, hot enable/disable and delete, plus `.md` / `.zip` / skill-folder adding and batch migration
-- 🔌 **MCP server management** — own every MCP server in the profile's `cordis.patch.yml` (form + raw YAML), with Stdio / HTTP transports, connection tests, and hot reload through DSH HMR after saving
+- 🔌 **MCP server management** — unified management of official `@deepseek-ai/dsh-mcp-manager` entries (DSH 0.2.2+, including read-only plugin-registered servers) and standalone `@deepseek-ai/dsh-mcp-client` rows across both Profile and `$DSH_HOME` `cordis.patch.yml`, with Stdio / HTTP, `on-demand` loading, DSH 0.2.3 native OAuth, one-click migration, single-server restart, connection probing, and hot reload
 - 🧩 **Full panels, not modals** — the same slot mechanism as the host's built-in Plugins page; clicking the left column swaps the center main area, and each panel carries a “← Back to session” arrow
 - ⌨️ **The `dsh-panel` CLI** — `dsh-panel skill …` and `dsh-panel mcp …` expose everything the two panels can do
 - 📦 **Works out of the box** — both the npm package and the Release tarball ship prebuilt artifacts
@@ -116,10 +116,11 @@ The panel works exactly like the host's built-in Plugins page: a single **Skill 
 
 ### MCP panel
 
-- **Server management** — **Stdio** and **HTTP** transports: add, edit, enable/disable, delete and test connections; saving is hot-reloaded by DSH HMR, no gateway restart. Every `@deepseek-ai/dsh-mcp-client` row can be operated on, inside or outside the managed block, whatever its id. The form edits ordinary fields and keeps ones it does not model yet; **Raw** edits that one entry byte for byte. Rows that are not MCP servers (including foreign rows inside the block) stay byte-for-byte untouched
-- **Secrets** — `env` / `headers` are redacted in the UI and in RPC, an omitted key keeps its old value, and `${NAME}` in a value reads that environment variable
-- **Disable individual tools** — turn tools off by name; a disabled tool disappears from the model-facing tool list instead of being merely refused at call time, so the context saving is real
-- **OAuth sign-in** — one click for a remote `streamable-http` server that supports it (RFC 8414 / OIDC / RFC 9728 discovery, dynamic client registration, authorization code + PKCE + RFC 8707 resource); the token is written back into that row and hot-reloaded, and it can be disconnected at any time
+- **Dual-source & dual-layer management** — manages both **DSH 0.2.2+ official `@deepseek-ai/dsh-mcp-manager`** (`config.servers` via `ctx.settings`, live runtime status, `probe()`, per-server **restart**, and read-only plugin-registered servers from `mcpManager.register()`) and standalone `@deepseek-ai/dsh-mcp-client` rows in **Profile + `$DSH_HOME` global `cordis.patch.yml`**. Includes one-click migration from legacy `client` rows to `dsh-mcp-manager` and automatic capability detection across DSH 0.2.0–0.2.3+.
+- **On-demand tool loading** — supports DSH 0.2.3+ `toolLoading: "eager" | "on-demand"` and `catalogDescriptionMaxLength` (default `"eager"` is omitted from config).
+- **Secrets & templates** — `env` / `headers` are redacted in UI and RPC; omitted keys preserve old values; supports `${credential:REF}` (auto-injecting `credentials`) and `${NAME}` / `!!js` (for standalone `client` rows).
+- **Scoped tool filtering & `on-demand` loader boundary** — supports global, workspace, session, and subagent overrides that remove denied tools from model-facing schemas; on `on-demand` servers, per-tool or wildcard denies automatically escalate to the `mcp__<server>__load_tools` loader (with fail-closed cold-boot handling and explicit loader allow overrides) so restrictions cannot be bypassed.
+- **OAuth sign-in (native + legacy)** — automatically uses DSH 0.2.3+ native OAuth (`oauth: { credentialKey, clientId?, scope? }`, delegating manager flows to `mcpManager.startAuthorization/cancelAuthorization/signOut`, committing `mcp-oauth-client`/`mcp-oauth-grant` via `ctx.credentials.modifyRecord` for standalone clients, guarding against `Authorization` header conflicts, and offering one-click legacy→native migration), with full fallback compatibility on older hosts (RFC 9728 / RFC 8414 / OIDC discovery, DCR with port-change re-registration and `client_secret`, PKCE + RFC 8707 `resource`, single-flight polling, visible/copyable auth URL, and cancel).
 
 ### DSH version compatibility
 
@@ -169,12 +170,12 @@ Skill files are **shared globally** (`~/.dsh/skills` and `<workspace>/.dsh/skill
 
 ```bash
 dsh-panel mcp list [--ids] --profile web
-dsh-panel mcp add --name <serverName> --stdio --command <cmd> [--args <arg> ...] [--env KEY=VALUE ...] [--cwd <path>] --profile web
-dsh-panel mcp add --name <serverName> --http --url <url> [--header KEY=VALUE ...] --profile web
-dsh-panel mcp enable|disable <serverName> [--id <entryId>] --profile web
-dsh-panel mcp remove <serverName> [--id <entryId>] [--yes] --profile web
-dsh-panel mcp raw <serverName> [--id <entryId>] [--set <file>] --profile web
-dsh-panel mcp test <serverName> [--id <entryId>] --profile web
+dsh-panel mcp add --name <serverName> --stdio --command <cmd> [--args <arg> ...] [--env KEY=VALUE ...] [--cwd <path>] [--tool-loading eager|on-demand] [--catalog-description-max-length <n>] [--layer profile|home] --profile web
+dsh-panel mcp add --name <serverName> --http --url <url> [--header KEY=VALUE ...] [--tool-loading eager|on-demand] [--catalog-description-max-length <n>] [--layer profile|home] --profile web
+dsh-panel mcp enable|disable <serverName> [--id <entryId>] [--layer profile|home] --profile web
+dsh-panel mcp remove <serverName> [--id <entryId>] [--layer profile|home] [--yes] --profile web
+dsh-panel mcp raw <serverName> [--id <entryId>] [--layer profile|home] [--set <file>] --profile web
+dsh-panel mcp test <serverName> [--id <entryId>] [--layer profile|home] --profile web
 ```
 
 Write `${NAME}` in a value to read that environment variable (it is formatted into a `!!js` expression in `cordis.patch.yml`, evaluated by DSH at load time); a `!!js` prefix passes a raw JS expression through:
@@ -236,7 +237,7 @@ Every action in the page or via `dsh-panel skill` ends up as a change to the ski
 
 ### MCP
 
-The plugin maintains every `@deepseek-ai/dsh-mcp-client` row in the profile's `cordis.patch.yml`; the actual connection and tool registration are done by the official DSH plugin @deepseek-ai/dsh-mcp-client, loaded automatically through DSH HMR.
+The MCP backend is decomposed into `ManagerSource` (`@deepseek-ai/dsh-mcp-manager` via `ctx.settings` & `ctx.mcpManager`), `ClientSource` (standalone `@deepseek-ai/dsh-mcp-client` rows across Profile and `$DSH_HOME/cordis.patch.yml`), and `McpOAuthService` (native manager OAuth, native client credential-store OAuth, and legacy loopback OAuth), coordinated by `McpManagerGateway` over the `skillMcpPanel` RPC manifest.
 
 ## Development
 

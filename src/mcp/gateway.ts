@@ -1,9 +1,12 @@
 /**
- * dsh-skill-mcp-panel —— MCP 宿主服务（skillMcpPanel）。
+ * dsh-skill-mcp-panel —— MCP 宿主统一网关（skillMcpPanel）。
+ *
+ * 编排三大子模块：
+ *   - `ManagerSource`：官方 `@deepseek-ai/dsh-mcp-manager`（`config.servers` + 插件注册只读服 + 0.2.3 原生 OAuth）；
+ *   - `ClientSource`：独立 `@deepseek-ai/dsh-mcp-client` 行（Profile 层 + `$DSH_HOME` 全局层，Issue #84）；
+ *   - `McpOAuthService`：原生 / 兼容双轨 OAuth 状态机（单飞 poll、可取消、无全局泄漏，Issue #104）。
  */
 import { TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
-import { fileURLToPath } from "node:url";
-import { join, resolve } from "node:path";
 import { resolveDshHome } from "../host-paths.js";
 import {
   emptyToolFilterPolicy,
@@ -14,66 +17,45 @@ import {
   saveToolFilterPolicy,
   type ToolFilterPolicy
 } from "../tool-filter.js";
-import { locatorOfRow, readPatchRows, resolvePatchRow } from "./rows.js";
 import { deleteMcpGroup, loadMcpGroups, upsertMcpGroup } from "./groups.js";
+import { loadOAuthStore } from "../oauth.js";
+import type { OAuthRefreshScheduler } from "../oauth-scheduler.js";
+import { MCP_PLUGIN_NAME, isManagedRow, type PatchRow } from "../patch-editor.js";
 import {
-  authorizationHeader,
-  buildAuthorizationUrl,
-  createPkce,
-  discoverMetadataDetailed,
-  discoveryFailureMessage,
-  exchangeCode,
-  isExpired,
-  loadOAuthStore,
-  normalizeServerUrl,
-  registerClient,
-  removeOAuthRecord,
-  saveOAuthRecord,
-  startLoopbackServer
-} from "../oauth.js";
-import { OAuthRefreshScheduler } from "../oauth-scheduler.js";
-import {
-  MCP_PLUGIN_NAME,
-  isJsExprValue,
-  isManagedRow,
-  readMcpEntryText,
-  removeMcpEntry,
-  replaceMcpEntryText,
-  replaceMcpEntryWithRow,
-  setEntryDisabled,
-  writeManagedRows,
-  writeEvacuatedForeign,
-  type PatchRow
-} from "../patch-editor.js";
-import {
-  applyServerEdit,
   describeSchemaError,
-  inputFromPatchRow,
-  mcpServerInputSchema,
-  patchRowToView,
+  loaderToolNameFor,
+  normalizeOAuthConfig,
   rowEnabled,
-  rowIdForServerName,
   serverNameOfRow,
-  type McpServerInput
+  type McpPatchLayer,
+  type McpServerInput,
+  type McpServerSource,
+  type McpToolLoading
 } from "./model.js";
+import { clientRowToManagerEntry } from "./manager-model.js";
+import { ClientSource } from "./client-source.js";
+import { ManagerSource } from "./manager-source.js";
+import { McpOAuthService } from "./oauth-service.js";
+import { locatorOfRow, resolvePatchRow } from "./rows.js";
 import {
   mcpGroupDeletePayloadSchema,
   mcpGroupSavePayloadSchema,
+  mcpMigratePayloadSchema,
+  mcpOAuthCancelPayloadSchema,
   mcpOAuthPollPayloadSchema,
   mcpOAuthServerPayloadSchema,
   mcpOAuthStartPayloadSchema,
   mcpRawReadPayloadSchema,
   mcpRawWritePayloadSchema,
   mcpRemovePayloadSchema,
+  mcpRestartPayloadSchema,
   mcpSavePayloadSchema,
   mcpSetEnabledPayloadSchema,
   mcpTestPayloadSchema,
-  mcpToolsPayloadSchema,
-  mcpToolFilterPayloadSchema
+  mcpToolFilterPayloadSchema,
+  mcpToolsPayloadSchema
 } from "./wire.js";
-import { fiberPhaseOf, getLoaderEntry, mcpToolCount, waitForLoaderState } from "./status.js";
 import { probeMcpServer } from "./probe.js";
-
 
 function stripUndefined(value: any): any {
   if (Array.isArray(value)) return value.map((item) => stripUndefined(item));
@@ -91,19 +73,6 @@ function stripUndefined(value: any): any {
 const MANAGED_ROW_IDS = new Set<string>();
 
 /**
- * 布尔 `disabled` 等 loader 跟上。`!!js` 由宿主求值，结果可以不是 true，
- * 再等 `disabled === true` 或等它变成启用都会空转到超时。
- * 这种行写完即结束，卡片仍按停用展示，表达式留在文件里。
- */
-async function reconcileToggle(ctx: any, id: string | undefined, disabled: unknown): Promise<boolean> {
-  if (typeof id !== "string" || id === "") return false;
-  if (isJsExprValue(disabled)) return true;
-  return disabled === true
-    ? await waitForLoaderState(ctx, id, (entry) => entry !== undefined && entry.disabled === true)
-    : await waitForLoaderState(ctx, id, (entry) => entry !== undefined && entry.disabled !== true);
-}
-
-/**
  * handler 内校验 payload：失败抛「字段：原因」的中文错误。
  * 网关边界的 codec 是宽松 schema（见 wire.ts），校验必须在这里做，
  * 否则失败会退化成宿主那句泛化的 `failed boundary validation`。
@@ -114,21 +83,110 @@ function parseWirePayload(schema: { safeParse: (value: unknown) => any }, raw: u
   throw new Error(label + "：" + describeSchemaError(result.error));
 }
 
-/** 进行中的 OAuth 登录流程（flowId → 流程状态）。一次登录一条，完成或失败即清理。 */
-const OAUTH_FLOWS = new Map<string, any>();
-
 export class McpManagerGateway extends TypertRemoteService {
   toolFilter: any;
-  oauthScheduler: OAuthRefreshScheduler | undefined;
   fetchImpl: any = fetch;
+  readonly managerSource: ManagerSource;
+  readonly clientSource: ClientSource;
+  readonly oauthService: McpOAuthService;
+  private cachedLoadingModes = new Map<string, McpToolLoading>();
+  private onConfigChangedCallback: (() => void) | undefined;
 
   constructor(ctx: any, toolFilter?: any) {
     super(ctx, "skillMcpPanel");
     this.toolFilter = toolFilter;
+    this.managerSource = new ManagerSource(ctx);
+    this.clientSource = new ClientSource(ctx, () => this.dshHomeOf());
+    this.oauthService = new McpOAuthService(
+      ctx,
+      this.clientSource,
+      this.managerSource,
+      () => this.dshHomeOf(),
+      () => this.fetchImpl
+    );
   }
 
-  setOAuthScheduler(scheduler: OAuthRefreshScheduler | undefined) {
-    this.oauthScheduler = scheduler;
+  get oauthScheduler(): OAuthRefreshScheduler | undefined {
+    return this.oauthService.getScheduler();
+  }
+
+  set oauthScheduler(scheduler: OAuthRefreshScheduler | undefined) {
+    this.oauthService.setScheduler(scheduler);
+  }
+
+  setOAuthScheduler(scheduler: OAuthRefreshScheduler | undefined): void {
+    this.oauthService.setScheduler(scheduler);
+  }
+
+  setOnConfigChanged(callback: (() => void) | undefined): void {
+    this.onConfigChangedCallback = callback;
+  }
+
+  private notifyConfigChanged(): void {
+    void this.refreshServerLoadingCache().then(() => {
+      this.onConfigChangedCallback?.();
+      this.toolFilter?.syncAll?.();
+    });
+  }
+
+  get C(): any {
+    return this.ctx as any;
+  }
+
+  dshHomeOf(): string {
+    return resolveDshHome();
+  }
+
+  patchPath(): string {
+    return this.clientSource.profilePatchPath();
+  }
+
+  async readRows() {
+    const profile = await this.clientSource.readLayerStrict("profile");
+    return {
+      path: profile.path,
+      raw: profile.raw,
+      managed: profile.managed,
+      all: profile.all,
+      foreign: profile.foreign
+    };
+  }
+
+  serverNameOf(row: PatchRow): string | undefined {
+    return serverNameOfRow(row);
+  }
+
+  resolveRow(rows: PatchRow[], ref: { serverName?: string; entryId?: string }): PatchRow {
+    return resolvePatchRow(rows, ref, "gateway");
+  }
+
+  locatorOf(row: PatchRow): { id?: string; serverName?: string } {
+    return locatorOfRow(row);
+  }
+
+  configInputFromRow(row: PatchRow): McpServerInput {
+    return this.clientSource.configInputFromRow(row);
+  }
+
+  /** 刷新并返回全源 serverName → toolLoading 映射（供 ToolFilterController 识别 on-demand）。 */
+  async refreshServerLoadingCache(): Promise<Map<string, McpToolLoading>> {
+    const [clientMap, managerMap] = await Promise.all([
+      this.clientSource.serverLoadingMap().catch(() => new Map<string, McpToolLoading>()),
+      Promise.resolve(this.managerSource.serverLoadingMap())
+    ]);
+    const merged = new Map<string, McpToolLoading>(clientMap);
+    for (const [name, mode] of managerMap) merged.set(name, mode);
+    this.cachedLoadingModes = merged;
+    return merged;
+  }
+
+  /** 同步快照：供 ToolFilterController 在 tools/change 同步回调内直接读取。 */
+  serverLoadingMapSync(): ReadonlyMap<string, McpToolLoading> {
+    const merged = new Map<string, McpToolLoading>(this.cachedLoadingModes);
+    for (const [name, mode] of this.managerSource.serverLoadingMap()) {
+      merged.set(name, mode);
+    }
+    return merged;
   }
 
   private filterMcpNames(raw: unknown): string[] {
@@ -148,205 +206,269 @@ export class McpManagerGateway extends TypertRemoteService {
     return map !== null && typeof map === "object" ? map : {};
   }
 
-  private applyLivePolicy(policy: ToolFilterPolicy) {
+  private applyLivePolicy(policy: ToolFilterPolicy): void {
     if (this.toolFilter === undefined) return;
     if (typeof this.toolFilter.setPolicy === "function") this.toolFilter.setPolicy(policy);
     else if (typeof this.toolFilter.setDeny === "function") this.toolFilter.setDeny(policy.deny);
   }
 
-  private oauthSummaryOf(serverName: string, headerKeys: string[], oauthStore?: Record<string, any>) {
-    const record = oauthStore?.[serverName];
-    if (record === null || typeof record !== "object") return undefined;
-    return stripUndefined({
-      connected: headerKeys.includes("Authorization"),
-      expiresAt: typeof record.expiresAt === "number" ? record.expiresAt : null,
-      expired: isExpired(record),
-      needsReauth: record.needsReauth === true ? true : undefined,
-      refreshError: typeof record.refreshError === "string" ? record.refreshError : undefined,
-      canRefresh:
-        typeof record.refreshToken === "string" &&
-        record.refreshToken !== "" &&
-        typeof record.tokenEndpoint === "string" &&
-        record.tokenEndpoint !== "",
-      updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : undefined
-    });
+  private resolveTargetSource(ref: {
+    source?: McpServerSource;
+    serverName?: string;
+    entryId?: string;
+    layer?: McpPatchLayer;
+  }): McpServerSource {
+    if (ref.source !== undefined) return ref.source;
+    if (ref.entryId !== undefined || ref.layer !== undefined) return "client";
+    if (ref.serverName !== undefined && this.managerSource.hasServer(ref.serverName)) return "manager";
+    return "client";
   }
 
-  get C(): any {
-    return this.ctx as any;
+  private async clientOAuthForRow(row: PatchRow, legacyStore?: Record<string, any>) {
+    const cfg: any = row.config ?? {};
+    if (cfg.transport !== "streamable-http") return undefined;
+    const name = serverNameOfRow(row);
+    if (name === undefined) return undefined;
+    const headerKeys =
+      cfg.headers !== null && typeof cfg.headers === "object" && !Array.isArray(cfg.headers)
+        ? Object.keys(cfg.headers)
+        : [];
+    const oauthConfig = normalizeOAuthConfig(cfg.oauth);
+    const store = legacyStore ?? (oauthConfig === undefined ? await loadOAuthStore(this.dshHomeOf()).catch(() => ({})) : undefined);
+    return this.oauthService.clientOAuthSummary(name, headerKeys, oauthConfig, store);
   }
 
-  patchPath(): string {
-    const base = this.C.baseUrl;
-    if (typeof base === "string" && base.length > 0) {
-      try {
-        const url = new URL(base);
-        if (url.protocol === "file:") return join(fileURLToPath(url), "cordis.patch.yml");
-      } catch {
-        // fall through to package-location fallback
-      }
-    }
-    const packageDir = fileURLToPath(new URL("../../", import.meta.url));
-    return join(resolve(packageDir, "../.."), "cordis.patch.yml");
-  }
-
-  async readRows() {
-    return readPatchRows(this.patchPath());
-  }
-
-  serverNameOf(row: PatchRow): string | undefined {
-    return serverNameOfRow(row);
-  }
-
-  resolveRow(rows: PatchRow[], ref: { serverName?: string; entryId?: string }): PatchRow {
-    return resolvePatchRow(rows, ref, "gateway");
-  }
-
-  /** 这一行的 patch-editor 定位器（id + serverName，缺 id 时只给 serverName）。 */
-  locatorOf(row: PatchRow): { id?: string; serverName?: string } {
-    return locatorOfRow(row);
-  }
-
-  decorate(row: PatchRow, managed: boolean, entry: any, enabled: boolean, oauthStore?: Record<string, any>) {
-    const view: any = patchRowToView(row);
-    if (view === undefined) return undefined;
-    const fiberPhase = fiberPhaseOf(entry?.fiber?.state);
-    const oauth = view.transport === "streamable-http" ? this.oauthSummaryOf(view.serverName, view.headerKeys ?? [], oauthStore) : undefined;
-    return stripUndefined({
-      ...view,
-      enabled,
-      managed,
-      fiberPhase,
-      // 不按 enabled 归零：!!js 的 disabled 由宿主求值，行可能正在跑，显示真实工具数。
-      toolCount: mcpToolCount(this.C, view.serverName),
-      oauth
-    });
-  }
-
+  /** 列出全部 MCP 服务器（dsh-mcp-manager + Profile 层 + $DSH_HOME 全局层）与宿主能力。 */
   async list() {
-    let patch = { path: this.patchPath(), ok: false, error: null as string | null, foreign: [] as { id?: string; name?: string; managed: boolean }[] };
-    try {
-      const [{ path, all, foreign }, oauthStore] = await Promise.all([
-        this.readRows(),
-        loadOAuthStore(this.dshHomeOf()).catch(() => ({} as Record<string, any>))
-      ]);
-      // 非 MCP 的外来行仍要报给界面（ADR-0003）。MCP 行已经在 servers 里，不再当成「未管理」。
-      const foreignEntries = foreign.entries.filter((entry) => entry.name !== MCP_PLUGIN_NAME);
-      patch = { path, ok: true, error: null, foreign: foreignEntries };
-      const servers: any[] = [];
-      for (const row of all) {
-        const entry = typeof row.id === "string" ? getLoaderEntry(this.C, row.id) : undefined;
-        const view = this.decorate(row, true, entry, rowEnabled(row), oauthStore);
-        if (view !== undefined) servers.push(view);
-      }
-      return { servers, externalServers: [], patch };
-    } catch (error) {
-      return { servers: [], externalServers: [], patch: { ...patch, error: error instanceof Error ? error.message : String(error) } };
+    const capabilities = this.managerSource.capabilities();
+    const [summary, managerServers, oauthStore] = await Promise.all([
+      this.clientSource.readAll(),
+      this.managerSource.list((key) => this.oauthService.readNativeGrantHint(key)),
+      loadOAuthStore(this.dshHomeOf()).catch(() => ({} as Record<string, any>))
+    ]);
+
+    const profileForeign = summary.profile.foreign.entries.filter((entry) => entry.name !== MCP_PLUGIN_NAME);
+    const patch = {
+      path: summary.profile.path,
+      ok: summary.profile.ok,
+      error: summary.profile.error,
+      foreign: profileForeign
+    };
+    const homePatch =
+      summary.home.path !== ""
+        ? {
+            path: summary.home.path,
+            exists: summary.home.exists,
+            ok: summary.home.ok,
+            error: summary.home.error
+          }
+        : undefined;
+
+    const clientServers: any[] = [];
+    for (const located of summary.rows) {
+      const oauth = await this.clientOAuthForRow(located.row, oauthStore);
+      const view = this.clientSource.decorate(located.row, located.layer, true, rowEnabled(located.row), oauth);
+      if (view !== undefined) clientServers.push(view);
     }
+
+    const servers = [...managerServers, ...clientServers];
+
+    // 同步刷新 toolLoading 缓存供 ToolFilterController 使用
+    const nextCache = new Map<string, McpToolLoading>();
+    for (const s of clientServers) {
+      nextCache.set(s.serverName, s.toolLoading === "on-demand" ? "on-demand" : "eager");
+    }
+    for (const s of managerServers) {
+      nextCache.set(s.serverName, s.toolLoading === "on-demand" ? "on-demand" : "eager");
+    }
+    this.cachedLoadingModes = nextCache;
+
+    return stripUndefined({
+      servers,
+      externalServers: [],
+      patch,
+      homePatch,
+      capabilities
+    });
   }
 
-  findRowByServerName(rows: PatchRow[], serverName: string): PatchRow | undefined {
-    return rows.find((row) => this.serverNameOf(row) === serverName);
-  }
-
-  configInputFromRow(row: PatchRow): McpServerInput {
-    return inputFromPatchRow(row);
-  }
-
+  /** 新建或编辑 MCP 服务器（自动路由 manager / client，跨源与跨层唯一性校验）。 */
   async save(rawPayload: unknown) {
     const payload = parseWirePayload(mcpSavePayloadSchema, rawPayload, "MCP 配置无效");
     const input = payload.input;
-    const { managed, all } = await this.readRows();
-    let previous: PatchRow | undefined;
-    if (payload.previousServerName !== undefined || payload.previousEntryId !== undefined) {
-      previous = this.resolveRow(all, { serverName: payload.previousServerName, entryId: payload.previousEntryId });
+    const isEdit =
+      payload.previousServerName !== undefined ||
+      payload.previousEntryId !== undefined ||
+      payload.previousSource !== undefined;
+
+    let targetSource: McpServerSource;
+    if (isEdit) {
+      targetSource = this.resolveTargetSource({
+        source: payload.previousSource,
+        serverName: payload.previousServerName ?? input.serverName,
+        entryId: payload.previousEntryId,
+        layer: payload.previousLayer
+      });
+    } else if (payload.targetSource !== undefined) {
+      targetSource = payload.targetSource;
     } else {
-      const same = all.filter((row) => this.serverNameOf(row) === input.serverName);
-      if (same.length > 1) {
-        throw new Error('serverName "' + input.serverName + '" 对应多条 MCP 行，可编辑的卡片带 entryId，请从卡片进入');
-      }
-      previous = same[0];
-    }
-    const previousName = previous !== undefined ? this.serverNameOf(previous) : undefined;
-    for (const row of all) {
-      if (row === previous) continue;
-      if (this.serverNameOf(row) !== input.serverName) continue;
-      // 编辑且没改名：文件里可能本来就有重名，允许保存（用 entryId 精确定位那一条）。
-      if (previous !== undefined && previousName === input.serverName) continue;
-      throw new Error('serverName "' + input.serverName + '" 已存在（' + String(row.id ?? "未命名行") + "）");
-    }
-    // !!js disabled 不是「未禁用」。卡片按停用展示，也不要等 loader 给出某个布尔值。
-    const enabled = previous !== undefined ? rowEnabled(previous) : payload.enabled;
-    const nextRow = applyServerEdit(previous, input, enabled);
-    const shownEnabled = rowEnabled(nextRow);
-    if (previous === undefined) {
-      if (all.some((row) => row.id === nextRow.id)) throw new Error('id "' + String(nextRow.id) + '" 已存在');
-      const nextRows = [...managed, nextRow];
-      nextRows.sort((a, b) => String(a.config?.serverName ?? "").localeCompare(String(b.config?.serverName ?? "")));
-      await writeManagedRows(this.patchPath(), nextRows);
-    } else {
-      await replaceMcpEntryWithRow(this.patchPath(), this.locatorOf(previous), nextRow);
+      // 未显式指定 targetSource：若已在 manager 中存在则更新 manager，否则沿用 client（向后兼容旧调用方/测试）
+      targetSource = this.managerSource.hasConfiguredServer(input.serverName) ? "manager" : "client";
     }
 
-    const reconciled = await reconcileToggle(this.C, nextRow.id, nextRow.disabled);
+    if (targetSource === "manager") {
+      const clientNames = await this.clientSource.allServerNames();
+      const result = isEdit
+        ? await this.managerSource.save(
+            input,
+            payload.previousServerName ?? input.serverName,
+            clientNames,
+            (key) => this.oauthService.readNativeGrantHint(key)
+          )
+        : await this.managerSource.create(
+            input,
+            payload.enabled,
+            clientNames,
+            (key) => this.oauthService.readNativeGrantHint(key)
+          );
+      this.notifyConfigChanged();
+      return result;
+    }
 
-    const entry = typeof nextRow.id === "string" ? getLoaderEntry(this.C, nextRow.id) : undefined;
-    const server = this.decorate(nextRow, true, entry, shownEnabled);
-    if (server === undefined) throw new Error("写入成功但生成的 MCP 行无效");
-    return { server, reconciled };
+    const managerNames = this.managerSource.allServerNames();
+    const result = await this.clientSource.save(input, {
+      previousServerName: payload.previousServerName,
+      previousEntryId: payload.previousEntryId,
+      previousLayer: payload.previousLayer,
+      enabled: payload.enabled,
+      forbiddenExternalNames: managerNames,
+      oauthSummaryFor: (row) => this.clientOAuthForRow(row)
+    });
+    this.notifyConfigChanged();
+    return { server: result.server, reconciled: result.reconciled };
   }
 
   async removeServer(rawPayload: unknown) {
     const payload = parseWirePayload(mcpRemovePayloadSchema, rawPayload, "删除参数无效");
-    const { all } = await this.readRows();
-    const row = this.resolveRow(all, { serverName: payload.serverName, entryId: payload.entryId });
-    await removeMcpEntry(this.patchPath(), this.locatorOf(row));
-    const reconciled = typeof row.id === "string"
-      ? await waitForLoaderState(this.C, row.id, (entry) => entry === undefined)
-      : false;
-    return { ok: true, reconciled };
+    const source = this.resolveTargetSource(payload);
+    const result =
+      source === "manager"
+        ? await this.managerSource.remove(payload.serverName)
+        : await this.clientSource.remove({
+            serverName: payload.serverName,
+            entryId: payload.entryId,
+            layer: payload.layer
+          });
+    this.notifyConfigChanged();
+    return { ok: result.ok, reconciled: result.reconciled };
   }
 
   async setEnabled(rawPayload: unknown) {
     const payload = parseWirePayload(mcpSetEnabledPayloadSchema, rawPayload, "启用参数无效");
-    const { all } = await this.readRows();
-    const row = this.resolveRow(all, { serverName: payload.serverName, entryId: payload.entryId });
-    // 没有 id 的手写行也能开关：disabled 键按这一条自己的缩进插入/删除。
-    await setEntryDisabled(this.patchPath(), this.locatorOf(row), !payload.enabled);
-    const nextRow: PatchRow = { ...row };
-    if (payload.enabled) delete nextRow.disabled;
-    else nextRow.disabled = true;
-    const reconciled = await reconcileToggle(this.C, row.id, nextRow.disabled);
-    const entry = typeof row.id === "string" ? getLoaderEntry(this.C, row.id) : undefined;
-    const server = this.decorate(nextRow, true, entry, payload.enabled);
-    if (server === undefined) throw new Error("写入成功但生成的 MCP 行无效");
-    return { server, reconciled };
+    const source = this.resolveTargetSource(payload);
+    const result =
+      source === "manager"
+        ? await this.managerSource.setEnabled(payload.serverName, payload.enabled, (key) =>
+            this.oauthService.readNativeGrantHint(key)
+          )
+        : await this.clientSource.setEnabled(
+            { serverName: payload.serverName, entryId: payload.entryId, layer: payload.layer },
+            payload.enabled,
+            (row) => this.clientOAuthForRow(row)
+          );
+    this.notifyConfigChanged();
+    return result;
   }
 
-  /** 读出一条 MCP 行的原文，供面板的原文编辑框回填。 */
-  async readRaw(rawPayload: unknown) {
-    const payload = parseWirePayload(mcpRawReadPayloadSchema, rawPayload, "原文参数无效");
-    const { raw, all } = await this.readRows();
-    const row = this.resolveRow(all, { serverName: payload.serverName, entryId: payload.entryId });
+  /** 重启单个 MCP 服务器（manager 走官方 mcpManager.restart()）。 */
+  async restart(rawPayload: unknown) {
+    const payload = parseWirePayload(mcpRestartPayloadSchema, rawPayload, "重启参数无效");
+    const source = this.resolveTargetSource(payload);
+    if (source !== "manager") {
+      throw new Error("只有 dsh-mcp-manager 托管的服务器支持一键重启（独立 mcp-client 行可通过停用再启用重连）");
+    }
+    const server = await this.managerSource.restart(payload.serverName, (key) =>
+      this.oauthService.readNativeGrantHint(key)
+    );
+    return stripUndefined({ ok: true, server });
+  }
+
+  /** 一键迁移：client 行 → dsh-mcp-manager，或旧版 OAuth → DSH 0.2.3 原生 OAuth。 */
+  async migrate(rawPayload: unknown) {
+    const payload = parseWirePayload(mcpMigratePayloadSchema, rawPayload, "迁移参数无效");
+    if (payload.action === "oauth-to-native") {
+      const res = await this.oauthService.migrateToNative({
+        serverName: payload.serverName,
+        entryId: payload.entryId,
+        source: payload.source,
+        layer: payload.layer
+      });
+      this.notifyConfigChanged();
+      return stripUndefined(res);
+    }
+
+    // action === "to-manager"
+    const caps = this.managerSource.capabilities();
+    if (!caps.managerWritable) {
+      throw new Error("当前宿主未启用可写的 dsh-mcp-manager，无法迁移");
+    }
+    const target = await this.clientSource.resolveTarget({
+      serverName: payload.serverName,
+      entryId: payload.entryId,
+      layer: payload.layer
+    });
+    const { name, entry } = clientRowToManagerEntry(target.row, {
+      supportsToolLoading: caps.managerSupportsToolLoading,
+      supportsNativeOAuth: caps.managerSupportsNativeOAuth
+    });
+    // 先原子写入 manager（通过官方验证），成功后再删旧 client 行，避免迁移失败丢失配置
+    const written = await this.managerSource.migrateEntry(name, entry, (key) =>
+      this.oauthService.readNativeGrantHint(key)
+    );
+    await this.clientSource.remove({
+      serverName: name,
+      entryId: typeof target.row.id === "string" ? target.row.id : undefined,
+      layer: target.layer
+    });
+    this.notifyConfigChanged();
     return {
-      serverName: this.serverNameOf(row) ?? payload.serverName,
-      ...(typeof row.id === "string" ? { entryId: row.id } : {}),
-      text: readMcpEntryText(raw, this.locatorOf(row))
+      ok: true,
+      server: written.server,
+      message: '已将 "' + name + '" 迁移到 dsh-mcp-manager'
     };
   }
 
-  /** 用原文替换一条 MCP 行。表单未建模的字段就走这里。 */
+  async readRaw(rawPayload: unknown) {
+    const payload = parseWirePayload(mcpRawReadPayloadSchema, rawPayload, "原文参数无效");
+    const source = this.resolveTargetSource(payload);
+    if (source === "manager") {
+      return this.managerSource.readRaw(payload.serverName);
+    }
+    return this.clientSource.readRaw({
+      serverName: payload.serverName,
+      entryId: payload.entryId,
+      layer: payload.layer
+    });
+  }
+
   async writeRaw(rawPayload: unknown) {
     const payload = parseWirePayload(mcpRawWritePayloadSchema, rawPayload, "原文参数无效");
-    const { all } = await this.readRows();
-    const previous = this.resolveRow(all, { serverName: payload.serverName, entryId: payload.entryId });
-    const written = await replaceMcpEntryText(this.patchPath(), this.locatorOf(previous), payload.text);
-    const enabled = rowEnabled(written.row);
-    const reconciled = await reconcileToggle(this.C, written.row.id, written.row.disabled);
-    const entry = typeof written.row.id === "string" ? getLoaderEntry(this.C, written.row.id) : undefined;
-    const server = this.decorate(written.row, true, entry, enabled);
-    if (server === undefined) throw new Error("原文已写入，但生成的 MCP 行无效");
-    return { server, reconciled };
+    const source = this.resolveTargetSource(payload);
+    if (source === "manager") {
+      const clientNames = await this.clientSource.allServerNames();
+      const result = await this.managerSource.writeRaw(payload.serverName, payload.text, clientNames, (key) =>
+        this.oauthService.readNativeGrantHint(key)
+      );
+      this.notifyConfigChanged();
+      return result;
+    }
+    const result = await this.clientSource.writeRaw(
+      { serverName: payload.serverName, entryId: payload.entryId, layer: payload.layer },
+      payload.text,
+      (row) => this.clientOAuthForRow(row)
+    );
+    this.notifyConfigChanged();
+    return result;
   }
 
   private probeOptions() {
@@ -371,10 +493,21 @@ export class McpManagerGateway extends TypertRemoteService {
     const payload = parseWirePayload(mcpTestPayloadSchema, rawPayload, "测试参数无效");
     const opts = this.probeOptions();
     if (payload !== null && typeof payload === "object" && !("transport" in payload) && "serverName" in payload) {
-      const { all } = await this.readRows();
-      const entryId = typeof (payload as any).entryId === "string" ? String((payload as any).entryId) : undefined;
-      const row = this.resolveRow(all, { serverName: String(payload.serverName), entryId });
-      return probeMcpServer(this.configInputFromRow(row), opts);
+      const ref = payload as { serverName: string; entryId?: string; source?: McpServerSource; layer?: McpPatchLayer };
+      const source = this.resolveTargetSource(ref);
+      if (source === "manager") {
+        const official = await this.managerSource.probe(ref.serverName);
+        if (official !== undefined) return official;
+        const fallbackInput = this.managerSource.entryToProbeInput(ref.serverName);
+        if (fallbackInput !== undefined) return probeMcpServer(fallbackInput, opts);
+        return { ok: false, tools: [], error: '无法探针测试 manager 服务器 "' + ref.serverName + '"' };
+      }
+      const target = await this.clientSource.resolveTarget({
+        serverName: String(ref.serverName),
+        entryId: typeof ref.entryId === "string" ? ref.entryId : undefined,
+        layer: ref.layer
+      });
+      return probeMcpServer(this.clientSource.configInputFromRow(target.row), opts);
     }
     return probeMcpServer(payload, opts);
   }
@@ -400,41 +533,41 @@ export class McpManagerGateway extends TypertRemoteService {
     return rows;
   }
 
-  dshHomeOf(): string {
-    return resolveDshHome();
-  }
-
-  /** 运行中控制器的禁用列表；还没挂上（或没有控制器）时返回 undefined，由调用方读盘。 */
   liveDeny(): string[] | undefined {
     const names = this.toolFilter?.denyOf?.();
     return Array.isArray(names) ? [...names] : undefined;
   }
 
-  /** 列出一个 MCP 服务器的工具，并标出其中已被禁用的（Issue #44）。 */
+  /** 列出一个 MCP 服务器的工具，并标出 toolLoading 模式与禁用状态（Issue #44 / #105）。 */
   async listTools(rawPayload: unknown) {
     const payload = parseWirePayload(mcpToolsPayloadSchema, rawPayload, "工具查询参数无效");
     const tools = this.serverToolRows(payload.serverName);
     const deny = this.liveDeny() ?? (await loadToolFilterPolicy(this.dshHomeOf(), profileDirOf(this.C))).deny;
-    return {
+    const modes = await this.refreshServerLoadingCache();
+    const loaderName = loaderToolNameFor(payload.serverName);
+    const isOnDemand =
+      modes.get(payload.serverName) === "on-demand" || tools.some((row) => row.name === loaderName);
+    const prefix = "mcp__" + payload.serverName + "__";
+    const loaderDisabled =
+      isOnDemand &&
+      deny.some((name) => name === loaderName || name === prefix + "*" || name.startsWith(prefix));
+    return stripUndefined({
       serverName: payload.serverName,
       tools,
       disabled: deny.filter((name) => tools.some((row) => row.name === name)),
-      connected: tools.length > 0
-    };
+      connected: tools.length > 0,
+      toolLoading: isOnDemand ? ("on-demand" as const) : ("eager" as const),
+      loaderToolName: isOnDemand ? loaderName : undefined,
+      loaderDisabled: isOnDemand ? loaderDisabled : undefined
+    });
   }
 
-  /**
-   * 把受管块内**不属于面板**的顶层行原样搬到块外（#46 后续）。
-   * 只搬顶层行；块外内容、面板自己的行都不动，搬完语义与之前一致。
-   */
   async evacuateForeign() {
-    const result = await writeEvacuatedForeign(this.patchPath());
-    return { moved: result.moved };
+    return this.clientSource.evacuateForeign();
   }
 
-  /** 读取全部分层单工具禁用策略与当前内存会话覆盖（Issue #44 / #55 / #91）。 */
   async getToolFilter() {
-    const policy = this.livePolicy() ?? await loadToolFilterPolicy(this.dshHomeOf(), profileDirOf(this.C));
+    const policy = this.livePolicy() ?? (await loadToolFilterPolicy(this.dshHomeOf(), profileDirOf(this.C)));
     return {
       deny: [...policy.deny].sort(),
       applied: this.appliedAgentCount(),
@@ -444,10 +577,9 @@ export class McpManagerGateway extends TypertRemoteService {
     };
   }
 
-  /** 写入全局 / 工作区 / 会话 / 子代理工具过滤规则并立刻重新施加到所有 agent。 */
   async setToolFilter(rawPayload: unknown) {
     const payload = parseWirePayload(mcpToolFilterPayloadSchema, rawPayload, "工具过滤参数无效");
-    const current = this.livePolicy() ?? await loadToolFilterPolicy(this.dshHomeOf(), profileDirOf(this.C));
+    const current = this.livePolicy() ?? (await loadToolFilterPolicy(this.dshHomeOf(), profileDirOf(this.C)));
     const nextPolicy: ToolFilterPolicy = {
       version: current.version,
       deny: [...current.deny],
@@ -527,19 +659,16 @@ export class McpManagerGateway extends TypertRemoteService {
     };
   }
 
-  /** 读取 MCP 服务器逻辑分组（存于 mcp-groups.json）。 */
   async listGroups() {
     return this.groupRowsResult(await loadMcpGroups(this.dshHomeOf()));
   }
 
-  /** 新建或更新 MCP 服务器逻辑分组。 */
   async saveGroup(rawPayload: unknown) {
     const payload = parseWirePayload(mcpGroupSavePayloadSchema, rawPayload, "MCP 分组参数无效");
     const { groups } = await upsertMcpGroup(this.dshHomeOf(), payload);
     return this.groupRowsResult(groups);
   }
 
-  /** 删除 MCP 服务器逻辑分组（不动 cordis.patch.yml 里的服务器）。 */
   async deleteGroup(rawPayload: unknown) {
     const payload = parseWirePayload(mcpGroupDeletePayloadSchema, rawPayload, "MCP 分组删除参数无效");
     return this.groupRowsResult(await deleteMcpGroup(this.dshHomeOf(), payload.id));
@@ -549,225 +678,51 @@ export class McpManagerGateway extends TypertRemoteService {
     return this.toolFilter !== undefined && typeof this.toolFilter.activeCount === "function" ? this.toolFilter.activeCount() : 0;
   }
 
-  /** 找到某个服务器的 MCP 行（OAuth 要读写它的 headers）。 */
-  managedRow(rows: PatchRow[], serverName: string): PatchRow | undefined {
-    return rows.find((row) => this.serverNameOf(row) === serverName);
-  }
-
-  /** 把 Authorization 头写进那一行（其它 header、未建模字段、所在位置都保留）。 */
   async writeAuthHeader(serverName: string, value: string | undefined): Promise<boolean> {
-    const { all } = await this.readRows();
-    const row = this.managedRow(all, serverName);
-    if (row === undefined) return false;
-    const config: any = { ...(row.config ?? {}) };
-    const headers: Record<string, any> =
-      config.headers !== null && typeof config.headers === "object" && !Array.isArray(config.headers) ? { ...config.headers } : {};
-    if (value === undefined && !("Authorization" in headers)) return false;
-    if (value !== undefined && headers.Authorization === value) return false;
-    if (value === undefined) delete headers.Authorization;
-    else headers.Authorization = value;
-    const nextConfig = { ...config };
-    if (Object.keys(headers).length === 0) delete nextConfig.headers;
-    else nextConfig.headers = headers;
-    await replaceMcpEntryWithRow(this.patchPath(), this.locatorOf(row), { ...row, config: nextConfig });
-    return true;
+    return (await this.clientSource.writeAuthHeader(serverName, value)).changed;
   }
 
-  /**
-   * 自动刷新后热同步 Authorization 头：
-   *   - 行不存在则跳过（不抛错）；
-   *   - 用户把 Authorization 改写为 `${...}` 凭据/环境模板或 `!!js` 表达式时绝不覆盖；
-   *   - header 值未变化时不改写 YAML，避免无意义的 HMR 抖动。
-   */
   async syncAuthHeaderFromOAuth(serverName: string, record: any): Promise<boolean> {
-    const { all } = await this.readRows();
-    const row = this.managedRow(all, serverName);
-    if (row === undefined) return false;
-    const existing = (row.config as any)?.headers?.Authorization;
-    if (isJsExprValue(existing)) return false;
-    if (typeof existing === "string" && /\$\{[^}]+\}/.test(existing)) return false;
-    const nextHeader = authorizationHeader(record);
-    if (existing === nextHeader) return false;
-    const changed = await this.writeAuthHeader(serverName, nextHeader);
-    if (changed && typeof row.id === "string") {
-      await waitForLoaderState(this.C, row.id, (entry: any) => entry !== undefined).catch(() => {});
-    }
-    return changed;
+    return this.oauthService.syncAuthHeaderFromOAuth(serverName, record);
   }
 
-  private getOrCreateScheduler(): OAuthRefreshScheduler {
-    if (this.oauthScheduler !== undefined) return this.oauthScheduler;
-    const created = new OAuthRefreshScheduler({
-      dshHome: this.dshHomeOf(),
-      fetchImpl: this.fetchImpl,
-      onTokenRefreshed: (serverName, record) => this.syncAuthHeaderFromOAuth(serverName, record),
-      logger: this.C?.logger
-    });
-    this.oauthScheduler = created;
-    return created;
-  }
-
-  /**
-   * 开始一次 OAuth 登录（Issue #45 / #80 的面板入口）。
-   * 返回授权地址：前端交给浏览器打开，然后轮询 `oauthPoll`。
-   */
   async oauthStart(rawPayload: unknown) {
     const payload = parseWirePayload(mcpOAuthStartPayloadSchema, rawPayload, "OAuth 参数无效");
-    const { all } = await this.readRows();
-    const row = this.resolveRow(all, { serverName: payload.serverName });
-    if (row === undefined) throw new Error('MCP 行 "' + payload.serverName + '" 不存在');
-    const config: any = row.config ?? {};
-    if (config.transport !== "streamable-http" || typeof config.url !== "string" || config.url === "") {
-      throw new Error("只有 streamable-http 的服务器能用 OAuth 登录（stdio 由本地进程自己管凭据）");
-    }
-    const discovery: any = await discoverMetadataDetailed(config.url, this.fetchImpl, { probeChallenge: true });
-    const metadata = discovery.metadata;
-    if (metadata === undefined) throw new Error(discoveryFailureMessage(discovery.attempts));
-    const configuredUrl = normalizeServerUrl(config.url);
-    // PRM 声明的 resource 优先（同源才被 oauth.ts 接受）；没有就用配置里的 endpoint。
-    const serverUrl = typeof discovery.resource === "string" && discovery.resource !== "" ? discovery.resource : configuredUrl;
-    const state = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-    const { verifier, challenge } = createPkce();
-    const timeoutMs = Math.max(30, Math.min(900, Number(payload.timeoutSeconds ?? 300))) * 1000;
-    const loopback = await startLoopbackServer(state, timeoutMs);
-    const previous = (await loadOAuthStore(this.dshHomeOf()))[payload.serverName];
-    const clientId = payload.clientId ?? previous?.clientId ?? (await registerClient(metadata, loopback.redirectUri, this.fetchImpl))?.client_id;
-    if (typeof clientId !== "string" || clientId === "") {
-      await loopback.close();
-      throw new Error("拿不到 client_id：服务器既不支持动态注册，也没有指定 clientId");
-    }
-    const authUrl = buildAuthorizationUrl(metadata, clientId, loopback.redirectUri, challenge, state, payload.scope, serverUrl);
-    const flowId = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    const flow: any = {
-      flowId,
-      serverName: payload.serverName,
-      state,
-      clientId,
-      metadata,
-      redirectUri: loopback.redirectUri,
-      verifier,
-      url: serverUrl,
-      status: "pending",
-      error: undefined,
-      startedAt: Date.now(),
-      loopback
-    };
-    OAUTH_FLOWS.set(flowId, flow);
-    // 后台等回调：失败也记在 flow 上、交给轮询回报，不在这里抛。
-    loopback.waitForCode().then(
-      (result: any) => {
-        flow.code = result.code;
-      },
-      (error: any) => {
-        flow.status = "failed";
-        flow.error = error instanceof Error ? error.message : String(error);
-      }
-    );
-    return { flowId, authUrl, redirectUri: loopback.redirectUri, expiresInSeconds: Math.round(timeoutMs / 1000) };
+    return this.oauthService.start(payload);
   }
 
-  /** 轮询一次 OAuth 流程：pending / done / failed。拿到 code 就换令牌并落盘。 */
   async oauthPoll(rawPayload: unknown) {
     const payload = parseWirePayload(mcpOAuthPollPayloadSchema, rawPayload, "OAuth 轮询参数无效");
-    const flow = OAUTH_FLOWS.get(payload.flowId);
-    if (flow === undefined) throw new Error("这次登录流程不存在或已经结束，请重新点一次登录");
-    if (flow.status === "failed") {
-      OAUTH_FLOWS.delete(payload.flowId);
-      await flow.loopback.close();
-      return { status: "failed", error: flow.error ?? "授权失败", serverName: flow.serverName };
-    }
-    if (flow.code === undefined) return { status: "pending", serverName: flow.serverName };
-    if (flow.status === "done") {
-      return { status: "done", serverName: flow.serverName, expiresAt: flow.expiresAt ?? null, header: flow.header ?? "" };
-    }
-    flow.status = "exchanging";
-    try {
-      const tokens = await exchangeCode(flow.metadata, flow.clientId, flow.code, flow.verifier, flow.redirectUri, flow.url, this.fetchImpl);
-      const now = Date.now();
-      const record = {
-        ...tokens,
-        clientId: flow.clientId,
-        serverUrl: flow.url,
-        resource: flow.url,
-        tokenEndpoint: flow.metadata.token_endpoint,
-        obtainedAt: now,
-        updatedAt: now
-      };
-      await saveOAuthRecord(this.dshHomeOf(), flow.serverName, record);
-      this.oauthScheduler?.schedule(flow.serverName, record);
-      const header = authorizationHeader(tokens);
-      await this.writeAuthHeader(flow.serverName, header);
-      flow.status = "done";
-      flow.expiresAt = tokens.expiresAt;
-      flow.header = header;
-      await flow.loopback.close();
-      const row = this.managedRow((await this.readRows()).all, flow.serverName);
-      if (row !== undefined && typeof row.id === "string") await waitForLoaderState(this.C, row.id, (entry: any) => entry !== undefined);
-      return { status: "done", serverName: flow.serverName, expiresAt: flow.expiresAt ?? null, header };
-    } catch (error) {
-      flow.status = "failed";
-      flow.error = error instanceof Error ? error.message : String(error);
-      await flow.loopback.close();
-      OAUTH_FLOWS.delete(payload.flowId);
-      return { status: "failed", error: flow.error, serverName: flow.serverName };
-    }
+    return this.oauthService.poll(payload.flowId);
   }
 
-  /** 某个服务器当前的 OAuth 状态（给卡片显示）。 */
+  async oauthCancel(rawPayload: unknown) {
+    const payload = parseWirePayload(mcpOAuthCancelPayloadSchema, rawPayload, "OAuth 取消参数无效");
+    return this.oauthService.cancel(payload.flowId);
+  }
+
   async oauthStatus(rawPayload: unknown) {
     const payload = parseWirePayload(mcpOAuthServerPayloadSchema, rawPayload, "OAuth 参数无效");
-    const store = await loadOAuthStore(this.dshHomeOf());
-    const record = store[payload.serverName];
-    if (record === undefined) return { connected: false, headerReady: false, expiresAt: null, expired: false };
-    const { all } = await this.readRows();
-    const row = this.managedRow(all, payload.serverName);
-    const config: any = row?.config ?? {};
-    const headers = config.headers !== null && typeof config.headers === "object" && !Array.isArray(config.headers) ? config.headers : {};
-    return stripUndefined({
-      connected: typeof headers.Authorization === "string" && headers.Authorization.indexOf("Bearer ") === 0,
-      headerReady: typeof record.accessToken === "string",
-      expiresAt: typeof record.expiresAt === "number" ? record.expiresAt : null,
-      expired: isExpired(record),
-      needsReauth: record.needsReauth === true ? true : undefined,
-      refreshError: typeof record.refreshError === "string" ? record.refreshError : undefined,
-      canRefresh:
-        typeof record.refreshToken === "string" &&
-        record.refreshToken !== "" &&
-        typeof record.tokenEndpoint === "string" &&
-        record.tokenEndpoint !== "",
-      updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : undefined
-    });
+    return this.oauthService.status(payload);
   }
 
-  /** 手动立即刷新一次 OAuth 令牌（卡片上的「刷新令牌」按钮或自动续期入口）。 */
   async oauthRefresh(rawPayload: unknown) {
     const payload = parseWirePayload(mcpOAuthServerPayloadSchema, rawPayload, "OAuth 刷新参数无效");
-    const res = await this.getOrCreateScheduler().refreshServer(payload.serverName, { force: true });
-    return stripUndefined({
-      ok: res.ok,
-      serverName: payload.serverName,
-      expiresAt: res.expiresAt ?? null,
-      syncedFromDisk: res.syncedFromDisk,
-      needsReauth: res.needsReauth,
-      error: res.error
-    });
+    return this.oauthService.refresh(payload);
   }
 
-  /** 断开 OAuth：停掉自动续期并删掉 Authorization 头与本地令牌记录。 */
   async oauthDisconnect(rawPayload: unknown) {
     const payload = parseWirePayload(mcpOAuthServerPayloadSchema, rawPayload, "OAuth 参数无效");
-    this.oauthScheduler?.unschedule(payload.serverName);
-    await this.writeAuthHeader(payload.serverName, undefined);
-    await removeOAuthRecord(this.dshHomeOf(), payload.serverName);
-    const row = this.managedRow((await this.readRows()).all, payload.serverName);
-    if (row !== undefined && typeof row.id === "string") await waitForLoaderState(this.C, row.id, (entry: any) => entry !== undefined);
-    return { disconnected: true, serverName: payload.serverName };
+    return this.oauthService.disconnect(payload);
   }
 
   reload() {
     return this.list();
   }
+
+  dispose(): void {
+    this.oauthService.dispose();
+  }
 }
 
-// 供 CLI 复用：判断一个 patch 行是否由面板管理。
 export { MANAGED_ROW_IDS, isManagedRow, MCP_PLUGIN_NAME };

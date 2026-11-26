@@ -348,5 +348,80 @@ assert.deepEqual(editedCredRow.inject, ["logger", "credentials"]);
 assert.equal(editedCredRow.config.expandTemplates, true);
 assert.equal(editedCredRow.config.headers.Authorization, "Bearer ${credential:SECRET_TOKEN}");
 pass("${credential:REF}, expandTemplates and inject are preserved without !!js wrapping (#93)");
+
+// 23. #102：toolLoading 与 catalogDescriptionMaxLength 默认省略 eager、保留 on-demand、拒绝越界值
+const eagerDefault = mcpServerInputSchema.parse({ serverName: "eager1", transport: "stdio", command: "node" });
+assert.equal(eagerDefault.toolLoading, undefined);
+assert.equal(patchRowToView(toPatchRow(eagerDefault)).toolLoading, "eager");
+assert.equal("toolLoading" in toOfficialConfig(eagerDefault), false, "默认 eager 不得污染 YAML");
+const onDemand = mcpServerInputSchema.parse({
+  serverName: "od1",
+  transport: "streamable-http",
+  url: "https://od.example.com/mcp",
+  toolLoading: "on-demand",
+  catalogDescriptionMaxLength: 96
+});
+const odOfficial = toOfficialConfig(onDemand);
+assert.equal(odOfficial.toolLoading, "on-demand");
+assert.equal(odOfficial.catalogDescriptionMaxLength, 96);
+const odRow = toPatchRow(onDemand);
+const odView = patchRowToView(odRow);
+assert.equal(odView.toolLoading, "on-demand");
+assert.equal(odView.catalogDescriptionMaxLength, 96);
+expectThrow(
+  "catalogDescriptionMaxLength < 4 rejected",
+  () => mcpServerInputSchema.parse({ serverName: "badlen", transport: "stdio", command: "node", catalogDescriptionMaxLength: 3 })
+);
+pass("toolLoading and catalogDescriptionMaxLength parse, omit defaults, and validate bounds (#102)");
+
+// 24. #104：原生 oauth schema、inject 自动补全，以及 oauth + Authorization 冲突拦截
+const nativeOAuthInput = mcpServerInputSchema.parse({
+  serverName: "oa_native",
+  transport: "streamable-http",
+  url: "https://oauth.example.com/mcp",
+  oauth: { credentialKey: "mcp-client/oa_native", clientId: "cid-1", scope: "read write" }
+});
+const nativeOAuthRow = toPatchRow(nativeOAuthInput);
+assert.deepEqual(nativeOAuthRow.inject, ["credentials"], "原生 OAuth 行必须自动注入 credentials 服务");
+assert.deepEqual(nativeOAuthRow.config.oauth, { credentialKey: "mcp-client/oa_native", clientId: "cid-1", scope: "read write" });
+assert.deepEqual(patchRowToView(nativeOAuthRow).oauthConfig, { credentialKey: "mcp-client/oa_native", clientId: "cid-1", scope: "read write" });
+expectThrow(
+  "oauth on stdio rejected",
+  () => toOfficialConfig(mcpServerInputSchema.parse({ serverName: "badstdio", transport: "stdio", command: "node", oauth: { credentialKey: "mcp-client/badstdio" } })),
+  /stdio|OAuth|HTTP/i
+);
+expectThrow(
+  "oauth with Authorization header rejected in toOfficialConfig",
+  () => toOfficialConfig(mcpServerInputSchema.parse({
+    serverName: "conflict1",
+    transport: "streamable-http",
+    url: "https://c.example.com/mcp",
+    headers: { authorization: "Bearer abc" },
+    oauth: { credentialKey: "mcp-client/conflict1" }
+  })),
+  /Authorization/i
+);
+expectThrow(
+  "bad oauth credentialKey rejected",
+  () => mcpServerInputSchema.parse({
+    serverName: "badkey",
+    transport: "streamable-http",
+    url: "https://c.example.com/mcp",
+    oauth: { credentialKey: "wrong-prefix/badkey" }
+  }),
+  /credentialKey|mcp-client/i
+);
+// 清除 oauth (oauth: null) 后可重新设置 Authorization 头
+const clearedOAuth = applyServerEdit(nativeOAuthRow, mcpServerInputSchema.parse({
+  serverName: "oa_native",
+  transport: "streamable-http",
+  url: "https://oauth.example.com/mcp",
+  headers: { Authorization: "Bearer manual" },
+  oauth: null
+}));
+assert.equal(clearedOAuth.config.oauth, undefined);
+assert.equal(clearedOAuth.config.headers.Authorization, "Bearer manual");
+pass("native oauth config, credentials inject, and Authorization conflict guard work (#104)");
+
 console.log("\n" + passed + " passed, 0 failed");
 console.log("ALL MCP MODEL TESTS PASSED");

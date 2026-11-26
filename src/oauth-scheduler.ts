@@ -191,7 +191,8 @@ export class OAuthRefreshScheduler {
         snapshot.clientId ?? "",
         snapshot.refreshToken,
         snapshot.resource,
-        this.fetchImpl
+        this.fetchImpl,
+        typeof snapshot.clientSecret === "string" ? snapshot.clientSecret : undefined
       );
     } catch (error: any) {
       return this.handleRefreshFailure(serverName, snapshot, error);

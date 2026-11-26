@@ -1,8 +1,10 @@
 /**
- * dsh-skill-mcp-panel —— MCP 服务器配置模型。
+ * dsh-skill-mcp-panel —— MCP 服务器配置模型（统一 client / manager / 0.2.3 原生能力）。
  *
- * v1 仅全局生效：模型不包含 scope。env/headers 的 null 是编辑语义：
- * string = 覆盖该 key，null = 删除该 key，不出现 = 保留旧值。
+ * env/headers 的 null 是编辑语义：
+ *   string / JsExprValue = 覆盖该 key，null = 删除该 key，不出现 = 保留旧值。
+ * oauth 的 null 同样是编辑语义：
+ *   object = 启用/更新 DSH 0.2.3 原生 OAuth 块，null = 清除原生 OAuth 块，undefined = 保留旧值。
  */
 import { z } from "zod";
 import { MANAGED_ROW_ID_PREFIX, MCP_PLUGIN_NAME, isJsExprValue } from "../patch-editor.js";
@@ -10,12 +12,21 @@ import type { JsExprValue, PatchRow } from "../patch-editor.js";
 
 export const SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 export const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60000;
+export const DEFAULT_TOOL_LOADING = "eager" as const;
+export const DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH = 160;
+export const MIN_CATALOG_DESCRIPTION_MAX_LENGTH = 4;
+export const DEFAULT_OAUTH_REQUEST_TIMEOUT_MS = 10000;
+export const DEFAULT_OAUTH_AUTHORIZATION_TIMEOUT_MS = 600000;
 export const DEFAULT_RECONNECT = {
   enabled: true,
   initialDelayMs: 500,
   maxDelayMs: 30000,
   maxAttempts: 10
 } as const;
+
+export type McpServerSource = "client" | "manager";
+export type McpPatchLayer = "profile" | "home";
+export type McpToolLoading = "eager" | "on-demand";
 
 /**
  * 单个配置值：普通字符串，或 !!js 表达式节点。
@@ -99,6 +110,70 @@ function asWireScalar(value: unknown, fallback: WireScalar = ""): WireScalar {
   return fallback;
 }
 
+/** DSH 0.2.3 原生 OAuth 默认凭据键：`mcp-client/<serverName>`。 */
+export function defaultCredentialKey(serverName: string): string {
+  return "mcp-client/" + serverName;
+}
+
+/** DSH 0.2.3 on-demand 服务器的路由加载器工具名：`mcp__<serverName>__load_tools`。 */
+export function loaderToolNameFor(serverName: string): string {
+  return "mcp__" + serverName + "__load_tools";
+}
+
+/** DSH 0.2.3 原生 MCP OAuth 配置块 schema（Issue #104）。 */
+export const mcpOAuthConfigSchema = z.object({
+  credentialKey: z.string().regex(/^mcp-client\/.+/, "credentialKey 必须以 mcp-client/ 开头"),
+  clientId: z.string().regex(/\S/, "clientId 不能为空白").optional(),
+  scope: z.string().optional(),
+  requestTimeoutMs: z.number().int().min(1).optional(),
+  authorizationTimeoutMs: z.number().int().min(1).optional()
+});
+
+export type McpOAuthConfig = z.infer<typeof mcpOAuthConfigSchema>;
+
+/** 检测 headers 映射中是否包含任意大小写的 Authorization 键（排除 null 删除标记）。 */
+export function hasAuthorizationHeader(headers: unknown): boolean {
+  if (headers === null || typeof headers !== "object" || Array.isArray(headers)) return false;
+  for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+    if (key.toLowerCase() === "authorization" && value !== null && value !== undefined) return true;
+  }
+  return false;
+}
+
+/** 与 DSH 0.2.3 `hasOAuthWithAuthorizationHeader` 对齐：原生 oauth 与 Authorization 头互斥。 */
+export function hasOAuthWithAuthorizationHeader(config: Record<string, unknown> | undefined): boolean {
+  if (config === undefined || config === null) return false;
+  if (config.oauth === undefined || config.oauth === null) return false;
+  return hasAuthorizationHeader(config.headers);
+}
+
+/** 保存或写入前强拦截 oauth + Authorization 并存（Issue #104）。 */
+export function assertNoOAuthHeaderConflict(config: Record<string, unknown> | undefined, label?: string): void {
+  if (!hasOAuthWithAuthorizationHeader(config)) return;
+  const prefix = label !== undefined && label !== "" ? label + "：" : "";
+  throw new Error(
+    prefix + "不能同时配置原生 oauth 与 Authorization 请求头（DSH 0.2.3 会拒绝加载此条目）。请移除 headers 中的 Authorization，或关闭原生 OAuth"
+  );
+}
+
+/** 清理并规范化一个原生 OAuth 配置对象（省略空字符串与默认超时，保持 YAML 整洁）。 */
+export function normalizeOAuthConfig(raw: unknown): McpOAuthConfig | undefined {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  const credentialKey = typeof src.credentialKey === "string" ? src.credentialKey.trim() : "";
+  if (!/^mcp-client\/.+/.test(credentialKey)) return undefined;
+  const out: McpOAuthConfig = { credentialKey };
+  if (typeof src.clientId === "string" && src.clientId.trim() !== "") out.clientId = src.clientId.trim();
+  if (typeof src.scope === "string" && src.scope.trim() !== "") out.scope = src.scope.trim();
+  if (typeof src.requestTimeoutMs === "number" && Number.isInteger(src.requestTimeoutMs) && src.requestTimeoutMs >= 1) {
+    out.requestTimeoutMs = src.requestTimeoutMs;
+  }
+  if (typeof src.authorizationTimeoutMs === "number" && Number.isInteger(src.authorizationTimeoutMs) && src.authorizationTimeoutMs >= 1) {
+    out.authorizationTimeoutMs = src.authorizationTimeoutMs;
+  }
+  return out;
+}
+
 /** 地址：普通字符串必须是合法 URL（允许含 ${credential:REF}）；!!js 表达式由宿主求值后自行负责。 */
 const urlStringSchema = z.string().refine(
   (value) => z.string().url().safeParse(value.replace(CREDENTIAL_REF_RE, "cred_ref")).success,
@@ -112,6 +187,8 @@ const commandSchema = z.union([z.string().min(1, "命令不能为空"), jsExprSc
 /** 密钥表：值可以是字符串或 !!js 表达式，null 是编辑语义（删除该键）。 */
 const secretMapSchema = z.record(z.string(), wireScalarSchema.nullable()).optional();
 const serverNameSchema = z.string().regex(SERVER_NAME_RE, "serverName 只能包含 1-32 位字母、数字、下划线或连字符");
+const toolLoadingSchema = z.enum(["eager", "on-demand"]).optional();
+const catalogDescriptionMaxLengthSchema = z.number().int().min(MIN_CATALOG_DESCRIPTION_MAX_LENGTH, "摘要长度上限必须是大于等于 4 的整数").nullable().optional();
 const reconnectSchema = z.object({
   enabled: z.boolean().default(DEFAULT_RECONNECT.enabled),
   initialDelayMs: z.number().int().min(1).default(DEFAULT_RECONNECT.initialDelayMs),
@@ -129,6 +206,11 @@ export const stdioServerSchema = z.object({
   toolCallTimeoutMs: z.number().int().min(1).default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
   failOnStartupError: z.boolean().default(false),
   expandTemplates: z.boolean().optional(),
+  oauth: z.unknown().refine((v) => v === undefined || v === null, {
+    message: "stdio 传输不支持 OAuth 配置（仅 streamable-http 支持）"
+  }).optional(),
+  toolLoading: toolLoadingSchema,
+  catalogDescriptionMaxLength: catalogDescriptionMaxLengthSchema,
   reconnect: reconnectSchema
 });
 
@@ -137,9 +219,12 @@ export const httpServerSchema = z.object({
   transport: z.literal("streamable-http"),
   url: urlSchema,
   headers: secretMapSchema,
+  oauth: mcpOAuthConfigSchema.nullable().optional(),
   toolCallTimeoutMs: z.number().int().min(1).default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
   failOnStartupError: z.boolean().default(false),
   expandTemplates: z.boolean().optional(),
+  toolLoading: toolLoadingSchema,
+  catalogDescriptionMaxLength: catalogDescriptionMaxLengthSchema,
   reconnect: reconnectSchema
 });
 
@@ -240,14 +325,23 @@ function ensureInjectService(existing: unknown, service: string): unknown {
 
 /** 面板输入 → 官方 @deepseek-ai/dsh-mcp-client 配置。 */
 export function toOfficialConfig(input: McpServerInput): Record<string, unknown> {
-  const common = {
+  const common: Record<string, unknown> = {
     serverName: input.serverName,
     toolCallTimeoutMs: input.toolCallTimeoutMs,
     failOnStartupError: input.failOnStartupError,
     ...(input.expandTemplates === true ? { expandTemplates: true } : {}),
+    // Issue #102：默认 eager 不落键，避免污染旧版本宿主或手工配置
+    ...(input.toolLoading === "on-demand" ? { toolLoading: "on-demand" } : {}),
+    ...(typeof input.catalogDescriptionMaxLength === "number"
+      ? { catalogDescriptionMaxLength: input.catalogDescriptionMaxLength }
+      : {}),
     reconnect: normalizeReconnect(input)
   };
   if (input.transport === "stdio") {
+    const rawOAuth = (input as { oauth?: unknown }).oauth;
+    if (rawOAuth !== undefined && rawOAuth !== null) {
+      throw new Error("stdio 传输不支持 OAuth 配置（仅 streamable-http 支持）");
+    }
     return {
       ...common,
       transport: "stdio",
@@ -257,18 +351,23 @@ export function toOfficialConfig(input: McpServerInput): Record<string, unknown>
       cwd: input.cwd
     };
   }
-  return {
+  const headers = mergeSecretPatch({}, input.headers);
+  const oauth = input.oauth !== null && input.oauth !== undefined ? normalizeOAuthConfig(input.oauth) : undefined;
+  const out: Record<string, unknown> = {
     ...common,
     transport: "streamable-http",
     url: input.url,
-    headers: mergeSecretPatch({}, input.headers)
+    headers,
+    ...(oauth !== undefined ? { oauth } : {})
   };
+  assertNoOAuthHeaderConflict(out, input.serverName);
+  return out;
 }
 
 /** 面板输入 → cordis.patch.yml 行。 */
 export function toPatchRow(input: McpServerInput, enabled = true): PatchRow {
   const config = toOfficialConfig(input);
-  const needsCredentials = input.expandTemplates === true || hasCredentialRef(config);
+  const needsCredentials = input.expandTemplates === true || hasCredentialRef(config) || config.oauth !== undefined;
   return {
     id: rowIdForServerName(input.serverName),
     name: MCP_PLUGIN_NAME,
@@ -285,7 +384,30 @@ export function configFromPatchRow(row: PatchRow | undefined): Record<string, un
   return row.config as Record<string, unknown>;
 }
 
+export interface McpRuntimeStatusView {
+  state:
+    | "connected"
+    | "connecting"
+    | "reconnecting"
+    | "waiting-credentials"
+    | "waiting-authorization"
+    | "disabled"
+    | "failed"
+    | "closed"
+    | "unknown";
+  reason?: string;
+  lastError?: string;
+  attempt?: number;
+  maxAttempts?: number;
+  nextRetryAtMs?: number;
+  connectedAt?: number;
+}
+
 export interface McpServerView {
+  source?: McpServerSource;
+  layer?: McpPatchLayer;
+  readOnly?: boolean;
+  registeredByPlugin?: boolean;
   serverName: string;
   transport: McpTransport | "unknown";
   enabled: boolean;
@@ -303,7 +425,12 @@ export interface McpServerView {
   toolCallTimeoutMs: number;
   failOnStartupError: boolean;
   expandTemplates?: boolean;
+  toolLoading?: McpToolLoading;
+  catalogDescriptionMaxLength?: number;
+  loaderToolName?: string;
+  oauthConfig?: McpOAuthConfig;
   reconnect: ReconnectConfig;
+  runtimeStatus?: McpRuntimeStatusView;
 }
 
 function asString(value: unknown, fallback = ""): string {
@@ -347,7 +474,16 @@ export function patchRowToView(row: PatchRow): McpServerView | undefined {
   if (!SERVER_NAME_RE.test(serverName)) return undefined;
   const transport = config.transport === "streamable-http" ? "streamable-http" : config.transport === "stdio" ? "stdio" : "unknown";
   const reconnectRaw = config.reconnect !== null && typeof config.reconnect === "object" && !Array.isArray(config.reconnect) ? config.reconnect as Record<string, unknown> : {};
+  const toolLoading: McpToolLoading = config.toolLoading === "on-demand" ? "on-demand" : "eager";
+  const catalogDescriptionMaxLength =
+    typeof config.catalogDescriptionMaxLength === "number" &&
+    Number.isInteger(config.catalogDescriptionMaxLength) &&
+    config.catalogDescriptionMaxLength >= MIN_CATALOG_DESCRIPTION_MAX_LENGTH
+      ? config.catalogDescriptionMaxLength
+      : undefined;
+  const oauthConfig = transport === "streamable-http" ? normalizeOAuthConfig(config.oauth) : undefined;
   return {
+    source: "client",
     serverName,
     transport,
     enabled: rowEnabled(row),
@@ -362,6 +498,10 @@ export function patchRowToView(row: PatchRow): McpServerView | undefined {
     toolCallTimeoutMs: asNumber(config.toolCallTimeoutMs, DEFAULT_TOOL_CALL_TIMEOUT_MS),
     failOnStartupError: asBoolean(config.failOnStartupError, false),
     ...(config.expandTemplates === true ? { expandTemplates: true } : {}),
+    toolLoading,
+    ...(catalogDescriptionMaxLength !== undefined ? { catalogDescriptionMaxLength } : {}),
+    ...(toolLoading === "on-demand" ? { loaderToolName: loaderToolNameFor(serverName) } : {}),
+    ...(oauthConfig !== undefined ? { oauthConfig } : {}),
     reconnect: {
       enabled: asBoolean(reconnectRaw.enabled, DEFAULT_RECONNECT.enabled),
       initialDelayMs: asNumber(reconnectRaw.initialDelayMs, DEFAULT_RECONNECT.initialDelayMs),
@@ -388,16 +528,24 @@ export function duplicateServerNames(managedRows: PatchRow[], externalRows: Patc
   return [...names.entries()].filter(([, owners]) => owners.length > 1).map(([name]) => name);
 }
 
-
 /** 从 patch 行读取完整输入（含 secret 值，仅供本机 test/编辑使用，不跨 RPC）。 */
 export function inputFromPatchRow(row: PatchRow): McpServerInput {
   const config = configFromPatchRow(row) ?? {};
   const serverName = asString(config.serverName, serverNameFromRowId(row.id) ?? "");
+  const toolLoading = config.toolLoading === "on-demand" ? ("on-demand" as const) : config.toolLoading === "eager" ? ("eager" as const) : undefined;
+  const catalogDescriptionMaxLength =
+    typeof config.catalogDescriptionMaxLength === "number" &&
+    Number.isInteger(config.catalogDescriptionMaxLength) &&
+    config.catalogDescriptionMaxLength >= MIN_CATALOG_DESCRIPTION_MAX_LENGTH
+      ? config.catalogDescriptionMaxLength
+      : undefined;
   const common = {
     serverName,
     toolCallTimeoutMs: asNumber(config.toolCallTimeoutMs, DEFAULT_TOOL_CALL_TIMEOUT_MS),
     failOnStartupError: asBoolean(config.failOnStartupError, false),
     ...(config.expandTemplates === true ? { expandTemplates: true } : {}),
+    ...(toolLoading !== undefined ? { toolLoading } : {}),
+    ...(catalogDescriptionMaxLength !== undefined ? { catalogDescriptionMaxLength } : {}),
     reconnect: {
       enabled: asBoolean((config.reconnect as any)?.enabled, DEFAULT_RECONNECT.enabled),
       initialDelayMs: asNumber((config.reconnect as any)?.initialDelayMs, DEFAULT_RECONNECT.initialDelayMs),
@@ -406,11 +554,13 @@ export function inputFromPatchRow(row: PatchRow): McpServerInput {
     }
   };
   if (config.transport === "streamable-http") {
+    const oauth = normalizeOAuthConfig(config.oauth);
     return mcpServerInputSchema.parse({
       ...common,
       transport: "streamable-http",
       url: asWireScalar(config.url),
-      headers: config.headers as Record<string, WireScalar> | undefined
+      headers: config.headers as Record<string, WireScalar> | undefined,
+      ...(oauth !== undefined ? { oauth } : {})
     });
   }
   return mcpServerInputSchema.parse({
@@ -433,9 +583,12 @@ const MODELED_CONFIG_KEYS = new Set([
   "cwd",
   "url",
   "headers",
+  "oauth",
   "toolCallTimeoutMs",
   "failOnStartupError",
   "expandTemplates",
+  "toolLoading",
+  "catalogDescriptionMaxLength",
   "reconnect"
 ]);
 
@@ -451,9 +604,31 @@ export function applyServerEdit(previous: PatchRow | undefined, input: McpServer
   const oldConfig = configFromPatchRow(previous) ?? {};
   const oldEnv = oldConfig.env !== null && typeof oldConfig.env === "object" && !Array.isArray(oldConfig.env) ? oldConfig.env as Record<string, WireScalar> : undefined;
   const oldHeaders = oldConfig.headers !== null && typeof oldConfig.headers === "object" && !Array.isArray(oldConfig.headers) ? oldConfig.headers as Record<string, WireScalar> : undefined;
-  const next = { ...input } as McpServerInput & { env?: Record<string, WireScalar | null>; headers?: Record<string, WireScalar | null> };
+  const next = { ...input } as McpServerInput & {
+    env?: Record<string, WireScalar | null>;
+    headers?: Record<string, WireScalar | null>;
+    oauth?: McpOAuthConfig | null;
+  };
   if (next.transport === "stdio") next.env = mergeSecretPatch(oldEnv, next.env);
-  if (next.transport === "streamable-http") next.headers = mergeSecretPatch(oldHeaders, next.headers);
+  if (next.transport === "streamable-http") {
+    next.headers = mergeSecretPatch(oldHeaders, next.headers);
+    if (next.oauth === undefined && oldConfig.oauth !== undefined) {
+      const preservedOAuth = normalizeOAuthConfig(oldConfig.oauth);
+      if (preservedOAuth !== undefined) next.oauth = preservedOAuth;
+    }
+  }
+  // toolLoading / catalogDescriptionMaxLength：旧调用方未传（undefined）时保留原值；显式传 eager / null 则清除
+  if (next.toolLoading === undefined && (oldConfig.toolLoading === "on-demand" || oldConfig.toolLoading === "eager")) {
+    next.toolLoading = oldConfig.toolLoading;
+  }
+  if (
+    next.catalogDescriptionMaxLength === undefined &&
+    typeof oldConfig.catalogDescriptionMaxLength === "number" &&
+    Number.isInteger(oldConfig.catalogDescriptionMaxLength) &&
+    oldConfig.catalogDescriptionMaxLength >= MIN_CATALOG_DESCRIPTION_MAX_LENGTH
+  ) {
+    next.catalogDescriptionMaxLength = oldConfig.catalogDescriptionMaxLength;
+  }
   const normalized = mcpServerInputSchema.parse(next);
   const row = toPatchRow(normalized, enabled);
   // disabled 不是表单字段：已有值（布尔 / !!js / 手写标量）一律原样保留。
@@ -469,13 +644,14 @@ export function applyServerEdit(previous: PatchRow | undefined, input: McpServer
     if (!MODELED_CONFIG_KEYS.has(key)) config[key] = value;
   }
   row.config = config;
+  assertNoOAuthHeaderConflict(config, normalized.serverName);
   for (const [key, value] of Object.entries(previous)) {
     if (key === "id" || key === "name" || key === "disabled" || key === "config" || key === "inject") continue;
     if (!(key in row)) row[key] = value;
   }
   if (previous.inject !== undefined) row.inject = previous.inject;
   else delete row.inject;
-  if (config.expandTemplates === true || hasCredentialRef(config)) {
+  if (config.expandTemplates === true || hasCredentialRef(config) || config.oauth !== undefined) {
     row.inject = ensureInjectService(row.inject, "credentials");
   }
   return row;

@@ -1,4 +1,5 @@
 import {
+  assertPatchText,
   listMcpPatchRows,
   readManagedBlock,
   readPatchFile,
@@ -9,6 +10,11 @@ import { serverNameOfRow } from "./model.js";
 /** Read cordis.patch.yml along with managed-block split and all MCP rows. */
 export async function readPatchRows(path: string) {
   const raw = await readPatchFile(path);
+  const hasContent = raw.split(/\r?\n/).some((line) => {
+    const trimmed = line.trim();
+    return trimmed !== "" && !trimmed.startsWith("#");
+  });
+  if (hasContent) assertPatchText(raw);
   const { managed, foreign } = readManagedBlock(raw);
   const all = listMcpPatchRows(raw);
   return { path, raw, managed, all, foreign };

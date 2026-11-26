@@ -19,7 +19,7 @@
 DSH 插件：把**技能**与 **MCP 服务器**的管理搬进 DSH Web 的主页侧边栏——点左栏的「Skill / MCP」，中央主区直接切到整页面板（不是弹窗，也不是设置页里的 tab），改完即生效。随包附带统一终端命令 `dsh-panel`：面板能做的事命令行都能做，另外多一个跨 profile 升级。
 
 - 🗂️ **技能管理** —— 列表预览、搜索、工作区分栏与分组筛选、卡片展开查看全文、热启停 / 删除，支持 `.md` / `.zip` / 技能文件夹的添加与批量迁移
-- 🔌 **MCP 服务器管理** —— 接管 profile `cordis.patch.yml` 里的每一条 MCP 服务器（表单 + 原文），Stdio / HTTP 两种调用方式，支持测试连接，保存后由 DSH HMR 热加载
+- 🔌 **MCP 服务器管理** —— 统一接管官方 `@deepseek-ai/dsh-mcp-manager`（DSH 0.2.2+）与 profile / `$DSH_HOME` 双层 `cordis.patch.yml` 中的 `@deepseek-ai/dsh-mcp-client` 服务器（含只读插件注册项），支持 Stdio / HTTP、按需加载（`on-demand`）、DSH 0.2.3 原生 OAuth、一键迁移、单服重启、测试连接与热加载
 - 🧩 **整页面板** —— 与宿主内置「插件」页同一套槽位机制，点左栏即在中央主区切页，页面左上角另有「← 返回会话」
 - ⌨️ **`dsh-panel` 命令行** —— `dsh-panel skill …` 与 `dsh-panel mcp …` 覆盖两个面板的全部能力
 - 📦 **装上就能用** —— npm 与 Release tarball 安装的都是预构建产物
@@ -113,10 +113,11 @@ DSH 插件：把**技能**与 **MCP 服务器**的管理搬进 DSH Web 的主页
 
 ### MCP 面板
 
-- **服务器管理** —— 支持 **Stdio** 与 **HTTP** 两种方式：新增、编辑、启停、删除、测试连接；保存后由 DSH HMR 热加载，不用重启网关。文件里每一条 `@deepseek-ai/dsh-mcp-client` 都能操作（不区分受管块内外，也不看 id 前缀）。表单改常规项并保留还没做成表单的字段；**原文**按字节改这一条。非 MCP 的行（含块内别人的条目）仍然逐字节保留
-- **密钥** —— `env` / `headers` 在页面与 RPC 里脱敏，编辑时留空即保留旧值；值里写 `${NAME}` 就是读该环境变量
-- **单工具禁用** —— 按工具名关掉其中一部分，被禁的工具会从模型看到的工具表里**消失**（不是调用时才拒绝），上下文立刻省下来
-- **OAuth 登录** —— 远程 `streamable-http` 服务器支持时一键登录（按 RFC 8414 / OIDC / RFC 9728 逐级发现授权服务器，兼容带路径端点；动态注册客户端、授权码 + PKCE + RFC 8707 resource），令牌写回该行配置并热加载；可随时断开
+- **双源 + 双层统一管理** —— 同时支持 **DSH 0.2.2+ 官方 `@deepseek-ai/dsh-mcp-manager`**（通过 `ctx.settings` 读写 `config.servers`，并展示插件经 `mcpManager.register()` 注册的只读服务器、实时运行态、`probe()` 探测与单服**重启**）与 **Profile + `$DSH_HOME` 全局层**的 `@deepseek-ai/dsh-mcp-client` 行；支持旧版 `client` 行一键迁移到 `dsh-mcp-manager`，且在 DSH 0.2.0–0.2.3+ 间自动探测能力并优雅降级
+- **按需加载（`on-demand`）** —— 支持 DSH 0.2.3+ 的 `toolLoading: "eager" | "on-demand"` 与 `catalogDescriptionMaxLength`（默认 `eager` 不落键）
+- **密钥与模板** —— `env` / `headers` 在页面与 RPC 里脱敏，编辑时留空即保留旧值；支持 `${credential:REF}` 凭据模板（自动补齐 `inject: [credentials]`）与 `${NAME}` / `!!js`（独立 `client` 行）
+- **单工具禁用与 `on-demand` 收口防护** —— 支持全局 / 工作区 / 当前会话 / 子代理例外四层覆盖，被禁工具直接从模型可见 schema 中消失；对 `on-demand` 服务器自动收口到 `mcp__<server>__load_tools` 加载器边界（含冷启动 fail-closed 与显式放行覆盖），杜绝经由 `load_tools` 绕过禁用规则
+- **OAuth 登录（原生 + 兼容双模式）** —— DSH 0.2.3+ 自动启用原生 OAuth（`oauth: { credentialKey, clientId?, scope? }`，manager 委托 `mcpManager.startAuthorization/cancelAuthorization/signOut`，独立 client 写入原生 `mcp-oauth-client` / `mcp-oauth-grant` 凭据记录，拦截与 `Authorization` 头冲突），并提供旧版面板 OAuth 一键迁移到原生 OAuth；旧宿主保留完整兼容模式（RFC 9728 / RFC 8414 / OIDC 发现、DCR 动态注册、PKCE + RFC 8707 `resource`、单飞轮询、可见可复制授权链接与一键取消）
 
 ### DSH 版本兼容
 
@@ -172,12 +173,12 @@ dsh-panel skill delete <name>                         # 删除（需确认）
 
 ```bash
 dsh-panel mcp list [--ids] --profile web
-dsh-panel mcp add --name <serverName> --stdio --command <cmd> [--args <arg> ...] [--env KEY=VALUE ...] [--cwd <path>] --profile web
-dsh-panel mcp add --name <serverName> --http --url <url> [--header KEY=VALUE ...] --profile web
-dsh-panel mcp enable|disable <serverName> [--id <entryId>] --profile web
-dsh-panel mcp remove <serverName> [--id <entryId>] [--yes] --profile web
-dsh-panel mcp raw <serverName> [--id <entryId>] [--set <file>] --profile web
-dsh-panel mcp test <serverName> [--id <entryId>] --profile web
+dsh-panel mcp add --name <serverName> --stdio --command <cmd> [--args <arg> ...] [--env KEY=VALUE ...] [--cwd <path>] [--tool-loading eager|on-demand] [--catalog-description-max-length <n>] [--layer profile|home] --profile web
+dsh-panel mcp add --name <serverName> --http --url <url> [--header KEY=VALUE ...] [--tool-loading eager|on-demand] [--catalog-description-max-length <n>] [--layer profile|home] --profile web
+dsh-panel mcp enable|disable <serverName> [--id <entryId>] [--layer profile|home] --profile web
+dsh-panel mcp remove <serverName> [--id <entryId>] [--layer profile|home] [--yes] --profile web
+dsh-panel mcp raw <serverName> [--id <entryId>] [--layer profile|home] [--set <file>] --profile web
+dsh-panel mcp test <serverName> [--id <entryId>] [--layer profile|home] --profile web
 ```
 
 环境变量取值直接写 `${NAME}`（保存时格式化成 `cordis.patch.yml` 的 `!!js` 表达式，由 DSH 装载时求值）；以 `!!js` 开头的值按进阶写法原样透传：
@@ -245,9 +246,9 @@ CLI 只扫描当前目录锚定的项目根与用户根；管理其他工作区�
 
 ### MCP 部分
 
-负责维护 profile 的 `cordis.patch.yml` 里每一条 `@deepseek-ai/dsh-mcp-client`；真正连接和注册工具的是 DSH 官方插件 @deepseek-ai/dsh-mcp-client，由 DSH 的 HMR 自动加载。
+后端按数据源分层解耦为 `ManagerSource`（通过 `ctx.settings` 与 `ctx.mcpManager` 读写 `@deepseek-ai/dsh-mcp-manager`）、`ClientSource`（读写 Profile 层与 `$DSH_HOME/cordis.patch.yml` 全局层的 `@deepseek-ai/dsh-mcp-client` 行）和 `McpOAuthService`（统一处理原生 manager OAuth、原生 client 凭据库 OAuth 与兼容模式 loopback OAuth），由 `McpManagerGateway` 编排并对外暴露 `skillMcpPanel` RPC。
 
-OAuth 发现按「RFC 9728 路径形态 PRM → 根 PRM → RFC 8414 插入式 AS → 根 AS → OIDC → 旧行为兜底」的顺序尝试，带路径的端点共 8 个候选（只有 origin 时去重为 3 个）；命中 PRM 后再解析 `authorization_servers[]`，并用 PRM 声明的 issuer 精确校验 AS 元数据。授权 URL 与 token 请求都带 RFC 8707 的 `resource`（优先 PRM 声明的同源值，否则取 MCP 端点 URL），兼容 Ardot 的 `invalid_target` 校验。失败时错误会列出已尝试的 URL 与每条的原因（404 / 超时 / issuer 不匹配），不再是笼统的「没有暴露发现文档」。
+OAuth 发现按「RFC 9728 路径形态 PRM → 根 PRM → RFC 8414 插入式 AS → 根 AS → OIDC → 旧行为兜底」的顺序尝试，带路径的端点共 8 个候选（只有 origin 时去重为 3 个）；支持从 `401 WWW-Authenticate` 响应头同时提取 `resource_metadata` 与 `scope`，命中 PRM 后再用声明的 issuer 精确校验 AS 元数据。授权 URL 与 token 请求都带 RFC 8707 的 `resource`，轮询采用单飞锁避免重复兑换授权码，DCR 在本地回调端口变化时自动重新注册并持久化 `client_secret`。失败时错误会列出已尝试的 URL 与每条的原因（404 / 超时 / issuer 不匹配），不再是笼统的「没有暴露发现文档」。
 
 ## 开发
 

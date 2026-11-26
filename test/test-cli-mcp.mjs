@@ -226,6 +226,55 @@ try {
   const declared = JSON.parse(await readFile(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version;
   assert.equal(version.stdout.trim(), "dsh-panel v" + declared);
   pass("dsh-panel --version reports package version");
+
+  // #102：CLI --tool-loading on-demand 与 --catalog-description-max-length
+  await writeFile(patchPath, "[]\n");
+  const addOd = run([
+    "mcp", "add", "--name", "odcli",
+    "--http", "--url", "https://od.example.com/mcp",
+    "--tool-loading", "on-demand",
+    "--catalog-description-max-length", "88",
+    "--profile", "test"
+  ]);
+  assert.equal(addOd.status, 0, addOd.stderr);
+  const odDisk = await readFile(patchPath, "utf8");
+  assert.match(odDisk, /toolLoading: on-demand/);
+  assert.match(odDisk, /catalogDescriptionMaxLength: 88/);
+  const listOd = run(["mcp", "list", "--profile", "test"]);
+  assert.equal(listOd.status, 0, listOd.stderr);
+  assert.match(listOd.stdout, /odcli[\s\S]*\[on-demand\]/);
+  pass("dsh-panel mcp add/list supports --tool-loading and --catalog-description-max-length (#102)");
+
+  // #84 & #106：CLI --layer home 写入全局层、离线展示 [manager] 与 [全局层]
+  const addHome = run([
+    "mcp", "add", "--name", "homesrv",
+    "--stdio", "--command", "node",
+    "--layer", "home",
+    "--profile", "test"
+  ]);
+  assert.equal(addHome.status, 0, addHome.stderr);
+  const homePatchFile = join(dir, "cordis.patch.yml");
+  assert.match(await readFile(homePatchFile, "utf8"), /serverName: homesrv/);
+  // 在 profile patch 里写入一个 dsh-mcp-manager 条目验证离线列表可见
+  await writeFile(patchPath, [
+    "- id: mcp-manager",
+    "  name: '@deepseek-ai/dsh-mcp-manager'",
+    "  config:",
+    "    servers:",
+    "      mgrdemo:",
+    "        transport: streamable-http",
+    "        url: https://mgr.example.com/mcp",
+    "        toolLoading: on-demand",
+    ""
+  ].join("\n"));
+  const listAll = run(["mcp", "list", "--profile", "test"]);
+  assert.equal(listAll.status, 0, listAll.stderr);
+  assert.match(listAll.stdout, /homesrv[\s\S]*\[全局层\]/);
+  assert.match(listAll.stdout, /mgrdemo[\s\S]*\[manager\][\s\S]*\[on-demand\]/);
+  const disableHome = run(["mcp", "disable", "homesrv", "--profile", "test"]);
+  assert.equal(disableHome.status, 0, disableHome.stderr);
+  assert.match(await readFile(homePatchFile, "utf8"), /disabled: true/);
+  pass("dsh-panel mcp supports home layer (#84) and offline manager listing (#106)");
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

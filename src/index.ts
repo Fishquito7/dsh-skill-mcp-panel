@@ -1227,7 +1227,7 @@ export class SkillsViewerGateway extends TypertRemoteService {
 export function apply(ctx: any) {
   ensureGlobalShim(ctx.logger);
   new SkillsViewerGateway(ctx);
-  // 单工具禁用与作用域分层（Issue #44 / #55）：控制器按 agent 作用域施加限制，网关负责读写配置。
+  // 单工具禁用与作用域分层（Issue #44 / #55 / #105）：控制器按 agent 作用域施加限制，网关负责读写配置。
   const filterRef: { current: ToolFilterController | undefined } = { current: undefined };
   const toolFilterAdapter = {
     denyOf: () => filterRef.current?.deny,
@@ -1236,16 +1236,22 @@ export function apply(ctx: any) {
     setPolicy: (policy: any) => filterRef.current?.setPolicy(policy),
     setSessionOverride: (sessionId: string, override: any) => filterRef.current?.setSessionOverride(sessionId, override),
     sessionOverridesObject: () => filterRef.current?.sessionOverridesObject(),
+    syncAll: () => filterRef.current?.syncAll(),
     activeCount: () => filterRef.current?.activeCount() ?? 0
   };
   const mcpGateway = new McpManagerGateway(ctx, toolFilterAdapter);
+  ctx.effect(() => () => mcpGateway.dispose(), "dsh-skill-mcp-panel: MCP 网关资源清理");
   ctx.effect(() => {
     let cancelled = false;
-    Promise.resolve()
-      .then(() => loadToolFilterPolicy(resolveDshHome(), profileDirOf(ctx)))
-      .then((policy) => {
+    Promise.all([
+      loadToolFilterPolicy(resolveDshHome(), profileDirOf(ctx)),
+      mcpGateway.refreshServerLoadingCache().catch(() => {})
+    ])
+      .then(([policy]) => {
         if (cancelled) return;
-        filterRef.current = attachToolFilter(ctx, policy);
+        filterRef.current = attachToolFilter(ctx, policy, {
+          getServerLoadingModes: () => mcpGateway.serverLoadingMapSync()
+        });
         ctx.logger?.debug?.("dsh-skill-mcp-panel: 单工具禁用生效 " + policy.deny.length + " 条");
       })
       .catch(() => {

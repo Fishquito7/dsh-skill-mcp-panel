@@ -7,8 +7,11 @@ import { pathToFileURL } from "node:url";
 import {
   ToolFilterController,
   attachToolFilter,
+  expandDenyForOnDemand,
   loadToolFilter,
   loadToolFilterPolicy,
+  loaderToolNameFor,
+  parseMcpToolName,
   profileToolFilterFile,
   resolveEffectiveDeny,
   saveToolFilter,
@@ -88,7 +91,10 @@ try {
     });
     for (const name of ["mcp__demo__alpha", "mcp__demo__beta", "mcp__demo__gamma"]) tools.register(definition(name));
 
-    const visible = (key) => [...tools.wireSchemas(key).schemas].map((schema) => schema.name).sort();
+    const visible = (key) =>
+      (typeof tools.schemas === "function" ? [...tools.schemas(key)] : [...tools.wireSchemas(key).schemas])
+        .map((schema) => schema.name)
+        .sort();
     const preset = createScope(ctx, Symbol("preset-fixture"));
     const agent = createScope(preset.ctx, Symbol("agent-fixture"), { parent: scopeOf(preset.ctx) });
     const agentKey = scopeOf(agent.ctx);
@@ -329,6 +335,97 @@ try {
     assert.equal(scController.sessionOverrides.has("s1"), false, "会话结束且无存活兄弟代理后应清理内存会话覆盖");
     scController.dispose();
     pass("layered tool-filter policy (workspace/session/subagentAllow) applies and cleans up cleanly (#55)");
+
+    // 6. #105：on-demand 模式下的加载器收口、通配符展开、冷启动 fail-closed 与作用域显式放行
+    assert.deepEqual(parseMcpToolName("mcp__discord__add_role"), { serverName: "discord", toolName: "add_role" });
+    assert.deepEqual(parseMcpToolName("mcp__discord__*"), { serverName: "discord", toolName: "*" });
+    assert.equal(parseMcpToolName("plain_tool"), undefined);
+    assert.equal(loaderToolNameFor("discord"), "mcp__discord__load_tools");
+
+    const modeMap = new Map([
+      ["discord", "on-demand"],
+      ["github", "eager"]
+    ]);
+    // on-demand 任意单工具禁用应自动升级为拒绝 load_tools
+    const exp1 = expandDenyForOnDemand(
+      ["mcp__discord__add_role", "mcp__github__*"],
+      new Set(["mcp__discord__load_tools", "mcp__github__list_issues", "mcp__github__create_issue"]),
+      modeMap
+    );
+    assert.deepEqual(exp1.usable, ["mcp__discord__load_tools", "mcp__github__create_issue", "mcp__github__list_issues"]);
+    assert.equal(exp1.escalated.length, 1);
+    assert.equal(exp1.escalated[0].serverName, "discord");
+    assert.deepEqual(exp1.escalated[0].triggers, ["mcp__discord__add_role"]);
+
+    // 显式放行 load_tools 时不再因该服务器的旧单工具规则升级拦截
+    const expAllowed = expandDenyForOnDemand(
+      ["mcp__discord__add_role"],
+      new Set(["mcp__discord__load_tools"]),
+      modeMap,
+      new Set(["mcp__discord__load_tools"])
+    );
+    assert.deepEqual(expAllowed.usable, []);
+    assert.equal(expAllowed.escalated.length, 0);
+
+    // 冷启动 fail-closed：最初 load_tools 尚未注册（pendingOnDemand），tools/change 触发后立即捕获拦截
+    const odListeners = new Map();
+    const odKnown = new Set(["mcp__github__list_issues"]);
+    const odApplied = new Map();
+    const odAgents = [];
+    const odCtx = {
+      on: (ev, fn) => {
+        if (!odListeners.has(ev)) odListeners.set(ev, new Set());
+        odListeners.get(ev).add(fn);
+        return () => odListeners.get(ev)?.delete(fn);
+      },
+      get: (name) => (name === "agents" ? { list: () => odAgents } : undefined)
+    };
+    const makeOdAgent = (id, header) => ({
+      id,
+      session: { header },
+      ctx: {
+        plugin(p) {
+          p.apply({
+            tools: {
+              view: () => ({ restrictableNames: new Set(odKnown) }),
+              restrict({ deny: list }) {
+                odApplied.set(id, [...list].sort());
+                return () => odApplied.set(id, []);
+              }
+            },
+            effect() {}
+          });
+          return { dispose() { odApplied.set(id, []); } };
+        }
+      }
+    });
+    const odMain = makeOdAgent("od-main", { id: "s-od-1" });
+    const odSub = makeOdAgent("od-sub", { id: "s-od-2", parentSession: "s-od-1", origin: "subagent", delegationDepth: 1 });
+    odAgents.push(odMain, odSub);
+    const odPolicy = {
+      version: 1,
+      deny: ["mcp__discord__add_role"],
+      workspaces: {},
+      roles: { subagentAllow: ["mcp__discord__load_tools"], subagentDeny: [] }
+    };
+    const odController = attachToolFilter(odCtx, odPolicy, {
+      getServerLoadingModes: () => modeMap
+    });
+    // 冷启动阶段：load_tools 尚未出现，不抛错但控制器保持挂载等待 tools/change
+    assert.deepEqual(odApplied.get("od-main") ?? [], []);
+    assert.equal(odController.activeCount(), 2, "冷启动阶段控制器必须保持挂载以监听后续 load_tools 注册");
+
+    // 模拟 discord on-demand 服务器上线并注册 mcp__discord__load_tools
+    odKnown.add("mcp__discord__load_tools");
+    for (const fn of odListeners.get("tools/change") ?? []) fn();
+    assert.deepEqual(odApplied.get("od-main"), ["mcp__discord__load_tools"], "主代理应立即收口禁用 load_tools");
+    assert.deepEqual(odApplied.get("od-sub") ?? [], [], "显式放行 load_tools 的子代理不受影响");
+
+    // 会话级显式放行 load_tools 也应立即解除主代理收口
+    odController.setSessionOverride("s-od-1", { deny: [], allow: ["mcp__discord__load_tools"] });
+    assert.deepEqual(odApplied.get("od-main") ?? [], [], "会话级放行 load_tools 应放行主代理");
+    odController.dispose();
+    pass("on-demand servers escalate denies to load_tools, handle cold-boot fail-closed, and respect explicit loader allows (#105)");
   }
 } finally {
   await rm(dir, { recursive: true, force: true });

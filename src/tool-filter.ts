@@ -1,5 +1,5 @@
 /**
- * dsh-skill-mcp-panel —— MCP 单工具禁用与作用域分层（Issue #44, #55, #62, #91）。
+ * dsh-skill-mcp-panel —— MCP 单工具禁用与作用域分层（Issue #44, #55, #62, #91, #105）。
  *
  * 目标：让用户能按 MCP 工具名直接从**模型可见的工具清单**里藏掉多余的工具
  * （省去几千到几万 token 的工具 schema 上下文，不是运行时抛错拒调），
@@ -8,6 +8,14 @@
  *   2. 工作区覆盖（workspaces[cwd]）：命中当前会话工作区时追加禁用集；
  *   3. 当前会话覆盖（sessionOverrides，纯内存，会话结束后自动清理）：支持临时追加或放行；
  *   4. 子代理例外（roles.subagentAllow / roles.subagentDeny）：为子代理/协作代理放行或额外禁用。
+ *
+ * DSH 0.2.3 on-demand 加载模式防护（Issue #105）：
+ *   当某台服务器采用 `toolLoading: "on-demand"` 时，DSH 只在全局工具注册表中注册一个
+ *   `mcp__<server>__load_tools` 路由加载器，单工具名不在 `restrictableNames` 里；
+ *   直接丢弃未知工具名会导致禁用规则被 `load_tools` 静默绕过。
+ *   控制器会按服务器模式或运行时 `load_tools` 检测自动收口：只要存在指向该 on-demand 服务器的
+ *   禁用规则（且未被当前作用域显式放行 `load_tools`），就自动拒绝 `mcp__<server>__load_tools`
+ *   （DSH 在加载器不可见时会同步隐藏 `mcp:<server>:tools` 提示词目录，确保零泄漏与 fail-closed）。
  *
  * 生效优先级：
  *   effective = ((global ∪ workspace ∪ sessionDeny) \ sessionAllow)
@@ -23,6 +31,10 @@ import { groupsRoot } from "./groups.js";
 
 const TOOL_FILTER_VERSION = 1;
 const PROFILE_DATA_DIR = ".dsh-skill-mcp-panel";
+const MCP_TOOL_NAME_RE = /^mcp__([A-Za-z0-9_-]{1,32})__(.+)$/;
+
+export type McpToolLoadingMode = "eager" | "on-demand";
+export type ServerLoadingResolver = () => ReadonlyMap<string, McpToolLoadingMode>;
 
 export interface ToolFilterRoles {
   subagentAllow: string[];
@@ -39,6 +51,29 @@ export interface ToolFilterPolicy {
 export interface SessionToolOverride {
   deny: string[];
   allow: string[];
+}
+
+export interface OnDemandExpansionResult {
+  /** 最终传入 `ctx.tools.restrict({ deny })` 的已知工具名集合（已去重排序）。 */
+  usable: string[];
+  /** 因目标服务器为 on-demand 而收口升级到 `mcp__<server>__load_tools` 的条目。 */
+  escalated: Array<{ serverName: string; loaderName: string; triggers: string[] }>;
+  /** 目标服务器已知为 on-demand 但加载器尚未注册（冷启动 fail-closed 等待 tools/change）。 */
+  pendingOnDemand: Array<{ serverName: string; loaderName: string; triggers: string[] }>;
+  /** 既不在当前工具表、也不属于 on-demand 服务器的未知工具名（例如未连接的 eager 服务器）。 */
+  unknown: string[];
+}
+
+/** 解析公开 MCP 工具名 `mcp__<serverName>__<toolName>`（支持 `*` 通配）。 */
+export function parseMcpToolName(name: string): { serverName: string; toolName: string } | undefined {
+  const match = MCP_TOOL_NAME_RE.exec(name);
+  if (match === null) return undefined;
+  return { serverName: match[1], toolName: match[2] };
+}
+
+/** DSH 0.2.3 on-demand 服务器的路由加载器公开工具名。 */
+export function loaderToolNameFor(serverName: string): string {
+  return "mcp__" + serverName + "__load_tools";
 }
 
 export function normalizeToolNames(raw: unknown): string[] {
@@ -202,6 +237,54 @@ function agentParentSessionIdOf(agent: any): string | undefined {
   return typeof raw === "string" && raw !== "" ? raw : undefined;
 }
 
+function deleteServerWildcard(denySet: Set<string>, allowedName: string): void {
+  const parsed = parseMcpToolName(allowedName);
+  if (parsed === undefined || parsed.toolName !== "*") return;
+  const prefix = "mcp__" + parsed.serverName + "__";
+  for (const item of [...denySet]) {
+    if (item.startsWith(prefix)) denySet.delete(item);
+  }
+}
+
+/** 计算某个 agent 显式放行的 on-demand 加载器集合（用于避免全局旧单工具禁用规则覆盖会话/子代理的显式放行）。 */
+function resolveAllowedLoaders(
+  policy: ToolFilterPolicy,
+  sessionOverrides: Map<string, SessionToolOverride>,
+  agent: any
+): Set<string> {
+  const allowed = new Set<string>();
+  const sessionId = agentSessionIdOf(agent);
+  const parentId = agentParentSessionIdOf(agent);
+  const override =
+    (sessionId !== undefined ? sessionOverrides.get(sessionId) : undefined) ??
+    (parentId !== undefined ? sessionOverrides.get(parentId) : undefined);
+
+  const allowName = (name: string) => {
+    const parsed = parseMcpToolName(name);
+    if (parsed === undefined) return;
+    if (parsed.toolName === "load_tools" || parsed.toolName === "*") {
+      allowed.add(loaderToolNameFor(parsed.serverName));
+    }
+  };
+  const revokeName = (name: string) => {
+    const parsed = parseMcpToolName(name);
+    if (parsed === undefined) return;
+    if (parsed.toolName === "load_tools" || parsed.toolName === "*") {
+      allowed.delete(loaderToolNameFor(parsed.serverName));
+    }
+  };
+
+  if (override !== undefined) {
+    for (const name of override.allow) allowName(name);
+    for (const name of override.deny) revokeName(name);
+  }
+  if (isSubagentAgent(agent)) {
+    for (const name of policy.roles.subagentAllow) allowName(name);
+    for (const name of policy.roles.subagentDeny) revokeName(name);
+  }
+  return allowed;
+}
+
 /** 计算某个 agent 在全部作用域叠加后实际应生效的禁用列表。 */
 export function resolveEffectiveDeny(
   policy: ToolFilterPolicy,
@@ -226,15 +309,106 @@ export function resolveEffectiveDeny(
     (parentId !== undefined ? sessionOverrides.get(parentId) : undefined);
   if (override !== undefined) {
     for (const name of override.deny) denySet.add(name);
-    for (const name of override.allow) denySet.delete(name);
+    for (const name of override.allow) {
+      denySet.delete(name);
+      deleteServerWildcard(denySet, name);
+    }
   }
 
   if (isSubagentAgent(agent)) {
-    for (const name of policy.roles.subagentAllow) denySet.delete(name);
+    for (const name of policy.roles.subagentAllow) {
+      denySet.delete(name);
+      deleteServerWildcard(denySet, name);
+    }
     for (const name of policy.roles.subagentDeny) denySet.add(name);
   }
 
   return [...denySet].sort();
+}
+
+/**
+ * 把逻辑禁用列表展开为可传给 `ctx.tools.restrict({ deny })` 的最终工具名集合（Issue #105）：
+ *   1. 精确命中 `restrictableNames` 的工具直接加入；
+ *   2. `mcp__<server>__*` 通配规则展开为该服务器当前所有已知工具（含 `load_tools`）；
+ *   3. 目标服务器为 `on-demand`（配置标明或注册表中存在 `mcp__<server>__load_tools`）时，
+ *      任何单工具禁用规则若未被显式放行 `load_tools`，一律收口升级为禁用 `mcp__<server>__load_tools`；
+ *      若 `load_tools` 尚未注册（冷启动），记入 `pendingOnDemand` 等 `tools/change` 到达后立即补施。
+ */
+export function expandDenyForOnDemand(
+  effectiveDeny: readonly string[],
+  restrictableNames: ReadonlySet<string>,
+  serverModes?: ReadonlyMap<string, McpToolLoadingMode>,
+  allowedLoaders?: ReadonlySet<string>
+): OnDemandExpansionResult {
+  const usable = new Set<string>();
+  const escalatedMap = new Map<string, { serverName: string; loaderName: string; triggers: string[] }>();
+  const pendingMap = new Map<string, { serverName: string; loaderName: string; triggers: string[] }>();
+  const unknown: string[] = [];
+
+  for (const name of effectiveDeny) {
+    const parsed = parseMcpToolName(name);
+    if (parsed === undefined) {
+      if (restrictableNames.has(name)) usable.add(name);
+      else unknown.push(name);
+      continue;
+    }
+
+    const { serverName, toolName } = parsed;
+    const prefix = "mcp__" + serverName + "__";
+    const loaderName = loaderToolNameFor(serverName);
+    const loaderKnown = restrictableNames.has(loaderName);
+    const isOnDemand = serverModes?.get(serverName) === "on-demand" || loaderKnown;
+
+    if (toolName === "*") {
+      let matchedAny = false;
+      for (const candidate of restrictableNames) {
+        if (candidate.startsWith(prefix)) {
+          usable.add(candidate);
+          matchedAny = true;
+        }
+      }
+      if (!matchedAny && isOnDemand) {
+        const entry = pendingMap.get(serverName) ?? { serverName, loaderName, triggers: [] };
+        entry.triggers.push(name);
+        pendingMap.set(serverName, entry);
+      } else if (!matchedAny) {
+        unknown.push(name);
+      }
+      continue;
+    }
+
+    if (restrictableNames.has(name)) {
+      usable.add(name);
+      continue;
+    }
+
+    if (isOnDemand) {
+      // 若当前作用域显式放行了该服务器的 load_tools，则不再用低优先级单工具规则收口禁用加载器
+      if (allowedLoaders?.has(loaderName) && name !== loaderName) continue;
+      if (loaderKnown) {
+        usable.add(loaderName);
+        if (name !== loaderName) {
+          const entry = escalatedMap.get(serverName) ?? { serverName, loaderName, triggers: [] };
+          entry.triggers.push(name);
+          escalatedMap.set(serverName, entry);
+        }
+      } else {
+        const entry = pendingMap.get(serverName) ?? { serverName, loaderName, triggers: [] };
+        entry.triggers.push(name);
+        pendingMap.set(serverName, entry);
+      }
+      continue;
+    }
+
+    unknown.push(name);
+  }
+
+  return {
+    usable: [...usable].sort(),
+    escalated: [...escalatedMap.values()],
+    pendingOnDemand: [...pendingMap.values()],
+    unknown: unknown.sort()
+  };
 }
 
 /** 把错误整理成一行日志文本。 */
@@ -261,10 +435,26 @@ function warnOf(ctx: any, message: string): void {
   }
 }
 
+function debugOf(ctx: any, message: string): void {
+  const line = "[tool-filter] " + message;
+  try {
+    const logger = typeof ctx?.get === "function" ? ctx.get("logger") : undefined;
+    if (logger !== null && typeof logger === "object" && typeof logger.debug === "function") {
+      logger.debug(line);
+    }
+  } catch {
+    // logger 不可用
+  }
+}
+
 /** 一个 agent 上挂着的过滤插件：纤维 + 重新施加 / 切换限制集合的回调。 */
 interface MountedFilter {
   fiber: any;
-  holder: { sync: () => void; setDeny: (next: string[]) => void };
+  holder: { sync: () => void; setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => void };
+}
+
+export interface ToolFilterControllerOptions {
+  getServerLoadingModes?: ServerLoadingResolver;
 }
 
 /**
@@ -279,13 +469,64 @@ export class ToolFilterController {
   mounted: Map<string, MountedFilter> = new Map();
   /** 正在挂载的 agent：挂载途中 restrict() 会同步 emit tools/change，必须挡住重入。 */
   mounting: Set<string> = new Set();
+  /** 已输出过的去重诊断签名，避免反复刷屏。 */
+  loggedDiagnostics: Set<string> = new Set();
+  private serverLoadingResolver: ServerLoadingResolver | undefined;
   /** tools/change 的重入守卫。 */
   syncing = false;
   disposed = false;
 
-  constructor(ctx: any, initial: string[] | ToolFilterPolicy) {
+  constructor(ctx: any, initial: string[] | ToolFilterPolicy, options?: ToolFilterControllerOptions) {
     this.ctx = ctx;
     this.policy = normalizeToolFilterPolicy(initial);
+    this.serverLoadingResolver = options?.getServerLoadingModes;
+  }
+
+  setServerLoadingResolver(resolver: ServerLoadingResolver | undefined): void {
+    this.serverLoadingResolver = resolver;
+    this.syncAll();
+  }
+
+  private currentServerModes(): ReadonlyMap<string, McpToolLoadingMode> | undefined {
+    if (this.serverLoadingResolver === undefined) return undefined;
+    try {
+      return this.serverLoadingResolver();
+    } catch {
+      return undefined;
+    }
+  }
+
+  private reportDiagnostics(c: any, result: OnDemandExpansionResult): void {
+    for (const item of result.escalated) {
+      const key = "esc:" + item.serverName + ":" + item.triggers.slice().sort().join(",");
+      if (this.loggedDiagnostics.has(key)) continue;
+      this.loggedDiagnostics.add(key);
+      warnOf(
+        c,
+        '服务器 "' +
+          item.serverName +
+          '" 为 on-demand 按需加载模式，无法仅禁用单个工具（' +
+          item.triggers.join("、") +
+          "），已自动收口禁用路由加载器 " +
+          item.loaderName +
+          "（同时隐藏 mcp:" +
+          item.serverName +
+          ":tools 目录）"
+      );
+    }
+    for (const item of result.pendingOnDemand) {
+      const key = "pend:" + item.serverName + ":" + item.triggers.slice().sort().join(",");
+      if (this.loggedDiagnostics.has(key)) continue;
+      this.loggedDiagnostics.add(key);
+      debugOf(
+        c,
+        'on-demand 服务器 "' +
+          item.serverName +
+          '" 尚未注册 ' +
+          item.loaderName +
+          "，已保持过滤器挂载，待连接后立即收口禁用"
+      );
+    }
   }
 
   /** 兼容旧调用方直接读 `controller.deny`。 */
@@ -293,12 +534,18 @@ export class ToolFilterController {
     return this.policy.deny;
   }
 
-  pluginFor(initialDeny: string[]): { plugin: any; holder: { sync: () => void; setDeny: (next: string[]) => void } } {
+  pluginFor(
+    initialDeny: string[],
+    initialAllowedLoaders?: ReadonlySet<string>
+  ): { plugin: any; holder: { sync: () => void; setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => void } } {
+    const controller = this;
     let activeDeny = initialDeny.slice();
-    const holder: { sync: () => void; setDeny: (next: string[]) => void } = {
+    let activeAllowedLoaders: ReadonlySet<string> | undefined = initialAllowedLoaders;
+    const holder: { sync: () => void; setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => void } = {
       sync: () => {},
-      setDeny: (next: string[]) => {
+      setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => {
         activeDeny = next.slice();
+        activeAllowedLoaders = allowedLoaders;
       }
     };
     return {
@@ -328,8 +575,15 @@ export class ToolFilterController {
               warnOf(c, "读取可限制工具列表失败：" + errorText(error));
               return;
             }
-            const usable = activeDeny.filter((name) => known.has(name));
-            const signature = usable.slice().sort().join("\u0000");
+            const expanded = expandDenyForOnDemand(
+              activeDeny,
+              known,
+              controller.currentServerModes(),
+              activeAllowedLoaders
+            );
+            controller.reportDiagnostics(c, expanded);
+            const usable = expanded.usable;
+            const signature = usable.join("\u0000");
             if (signature === applied) return;
             if (undo !== undefined) {
               try {
@@ -354,8 +608,9 @@ export class ToolFilterController {
             }
           };
           holder.sync = sync;
-          holder.setDeny = (next: string[]) => {
+          holder.setDeny = (next: string[], allowedLoaders?: ReadonlySet<string>) => {
             activeDeny = next.slice();
+            activeAllowedLoaders = allowedLoaders;
             sync();
           };
           try {
@@ -396,6 +651,7 @@ export class ToolFilterController {
     const id = typeof agent.id === "string" ? agent.id : undefined;
     if (id === undefined || this.mounting.has(id)) return;
     const effective = resolveEffectiveDeny(this.policy, this.sessionOverrides, agent);
+    const allowedLoaders = resolveAllowedLoaders(this.policy, this.sessionOverrides, agent);
     const mounted = this.mounted.get(id);
     if (mounted !== undefined) {
       this.syncing = true;
@@ -404,7 +660,7 @@ export class ToolFilterController {
           this.mounted.delete(id);
           mounted.fiber?.dispose?.();
         } else {
-          mounted.holder.setDeny(effective);
+          mounted.holder.setDeny(effective, allowedLoaders);
         }
       } catch (error) {
         warnOf(this.ctx, "更新工具限制失败（agent " + id + "）：" + errorText(error));
@@ -418,7 +674,7 @@ export class ToolFilterController {
     if (scopeCtx === undefined || typeof scopeCtx.plugin !== "function") return;
     this.mounting.add(id);
     try {
-      const { plugin, holder } = this.pluginFor(effective);
+      const { plugin, holder } = this.pluginFor(effective, allowedLoaders);
       const fiber = scopeCtx.plugin(plugin);
       this.mounted.set(id, { fiber, holder });
     } catch (error) {
@@ -447,6 +703,7 @@ export class ToolFilterController {
   /** 更新完整持久策略（global / workspaces / roles）并立即重算每个 agent。 */
   setPolicy(nextPolicy: ToolFilterPolicy): void {
     this.policy = normalizeToolFilterPolicy(nextPolicy);
+    this.loggedDiagnostics.clear();
     this.reapply();
   }
 
@@ -466,6 +723,7 @@ export class ToolFilterController {
   /** 兼容入口：仅更新全局禁用列表，保留已有的工作区与角色覆盖。 */
   setDeny(deny: string[]): void {
     this.policy = { ...this.policy, deny: normalizeToolNames(deny) };
+    this.loggedDiagnostics.clear();
     this.reapply();
   }
 
@@ -511,12 +769,17 @@ export class ToolFilterController {
   dispose(): void {
     this.disposed = true;
     this.sessionOverrides.clear();
+    this.loggedDiagnostics.clear();
     this.unmountAll();
   }
 }
 
-export function attachToolFilter(ctx: any, initial: string[] | ToolFilterPolicy): ToolFilterController {
-  const controller = new ToolFilterController(ctx, initial);
+export function attachToolFilter(
+  ctx: any,
+  initial: string[] | ToolFilterPolicy,
+  options?: ToolFilterControllerOptions
+): ToolFilterController {
+  const controller = new ToolFilterController(ctx, initial, options);
   const offCreated = ctx.on("agent/created", (payload: any) => {
     controller.applyTo(payload?.agent);
   });
@@ -525,10 +788,16 @@ export function attachToolFilter(ctx: any, initial: string[] | ToolFilterPolicy)
     if (typeof agent?.id === "string") controller.release(agent.id, agent);
   });
   const offTools = ctx.on("tools/change", () => controller.syncAll());
+  const offManagerStatus =
+    typeof ctx.on === "function"
+      ? ctx.on("mcp-manager/status", (payload: any) => {
+          if (payload !== undefined) controller.syncAll();
+        })
+      : undefined;
   controller.reapply();
   const originalDispose = controller.dispose.bind(controller);
   controller.dispose = () => {
-    for (const off of [offCreated, offDisposed, offTools]) {
+    for (const off of [offCreated, offDisposed, offTools, offManagerStatus]) {
       if (typeof off === "function") {
         try {
           off();

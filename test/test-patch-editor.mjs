@@ -673,5 +673,89 @@ await expectThrow("!!js disabled is refused", () => setEntryDisabledInText([
   pass("CRLF files keep CRLF when toggling");
 }
 
+{
+  // #106 / #104 / #102：listManagerPatchServers 离线解析 + Raw YAML 校验拒绝 oauth+Authorization / 非法 toolLoading
+  const { listManagerPatchServers } = await import("../lib/patch-editor.js");
+  const mgrPatch = [
+    "- id: mcp-manager",
+    "  name: '@deepseek-ai/dsh-mcp-manager'",
+    "  config:",
+    "    servers:",
+    "      figma:",
+    "        transport: streamable-http",
+    "        url: https://mcp.figma.com/mcp",
+    "        toolLoading: on-demand",
+    "        oauth:",
+    "          credentialKey: mcp-client/figma",
+    "      localfs:",
+    "        transport: stdio",
+    "        command: npx",
+    "        enabled: false",
+    ""
+  ].join("\n");
+  const mgrList = listManagerPatchServers(mgrPatch);
+  assert.equal(mgrList.length, 2);
+  assert.equal(mgrList[0].name, "figma");
+  assert.equal(mgrList[0].config.toolLoading, "on-demand");
+  assert.equal(mgrList[1].name, "localfs");
+  assert.equal(mgrList[1].config.enabled, false);
+  pass("listManagerPatchServers extracts offline dsh-mcp-manager config.servers entries (#106)");
+
+  const baseRaw = [
+    "- id: panel-mcp-rawchk",
+    "  name: '@deepseek-ai/dsh-mcp-client'",
+    "  config:",
+    "    serverName: rawchk",
+    "    transport: streamable-http",
+    "    url: https://raw.example.com/mcp",
+    ""
+  ].join("\n");
+  await expectThrow(
+    "raw edit rejects oauth + Authorization conflict (#104)",
+    () => replaceMcpEntryTextInText(baseRaw, { id: "panel-mcp-rawchk" }, [
+      "- id: panel-mcp-rawchk",
+      "  name: '@deepseek-ai/dsh-mcp-client'",
+      "  config:",
+      "    serverName: rawchk",
+      "    transport: streamable-http",
+      "    url: https://raw.example.com/mcp",
+      "    headers:",
+      "      Authorization: Bearer secret",
+      "    oauth:",
+      "      credentialKey: mcp-client/rawchk",
+      ""
+    ].join("\n")),
+    /Authorization/i
+  );
+  await expectThrow(
+    "raw edit rejects invalid toolLoading (#102)",
+    () => replaceMcpEntryTextInText(baseRaw, { id: "panel-mcp-rawchk" }, [
+      "- id: panel-mcp-rawchk",
+      "  name: '@deepseek-ai/dsh-mcp-client'",
+      "  config:",
+      "    serverName: rawchk",
+      "    transport: streamable-http",
+      "    url: https://raw.example.com/mcp",
+      "    toolLoading: lazy-invalid",
+      ""
+    ].join("\n")),
+    /toolLoading/i
+  );
+  await expectThrow(
+    "raw edit rejects catalogDescriptionMaxLength < 4 (#102)",
+    () => replaceMcpEntryTextInText(baseRaw, { id: "panel-mcp-rawchk" }, [
+      "- id: panel-mcp-rawchk",
+      "  name: '@deepseek-ai/dsh-mcp-client'",
+      "  config:",
+      "    serverName: rawchk",
+      "    transport: streamable-http",
+      "    url: https://raw.example.com/mcp",
+      "    catalogDescriptionMaxLength: 2",
+      ""
+    ].join("\n")),
+    /catalogDescriptionMaxLength/i
+  );
+}
+
 console.log("\n" + passed + " passed, 0 failed");
 console.log("ALL PATCH EDITOR TESTS PASSED");

@@ -18,6 +18,7 @@ import { writeFileAtomic } from "./fs-utils.js";
 export const PANEL_MCP_BLOCK_BEGIN = "# >>> dsh-skill-mcp-panel:mcp:begin";
 export const PANEL_MCP_BLOCK_END = "# <<< dsh-skill-mcp-panel:mcp:end";
 export const MCP_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-client";
+export const MCP_MANAGER_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-manager";
 export const MANAGED_ROW_ID_PREFIX = "panel-mcp-";
 
 /**
@@ -256,6 +257,29 @@ export function listMcpPatchRows(raw: string): PatchRow[] {
   const parsed = doc.toJS();
   if (!Array.isArray(parsed)) return [];
   return flattenPatchRows(parsed).filter((row) => row.name === MCP_PLUGIN_NAME);
+}
+
+/**
+ * 离线解析 patch 文件里属于 `@deepseek-ai/dsh-mcp-manager` 的 `config.servers` 条目。
+ * 供 CLI 在没有运行中宿主（无法调用 `ctx.settings`）时展示 manager 服务器，避免完全不可见。
+ */
+export function listManagerPatchServers(raw: string): Array<{ entryId?: string; name: string; config: Record<string, unknown> }> {
+  const doc = parseDocument(raw, { logLevel: "silent", customTags: YAML_CUSTOM_TAGS });
+  if (doc.errors.length > 0) return [];
+  const parsed = doc.toJS();
+  if (!Array.isArray(parsed)) return [];
+  const out: Array<{ entryId?: string; name: string; config: Record<string, unknown> }> = [];
+  for (const row of flattenPatchRows(parsed)) {
+    const isManager = row.name === MCP_MANAGER_PLUGIN_NAME || row.id === "mcp-manager";
+    if (!isManager) continue;
+    const servers = (row.config as Record<string, unknown> | undefined)?.servers;
+    if (servers === null || typeof servers !== "object" || Array.isArray(servers)) continue;
+    for (const [name, entry] of Object.entries(servers as Record<string, unknown>)) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+      out.push({ entryId: row.id, name, config: entry as Record<string, unknown> });
+    }
+  }
+  return out;
 }
 
 /**
@@ -802,6 +826,36 @@ function rowFromEntrySnippet(text: string): PatchRow {
   const serverName = row.config?.serverName;
   if (typeof serverName !== "string" || !SERVER_NAME_RE.test(serverName)) {
     throw new Error("config.serverName 必须是 1-32 位字母、数字、下划线或连字符");
+  }
+  // Issue #104：DSH 0.2.3 明确拒绝同时配置 oauth 与 Authorization 头（大小写不敏感）。
+  const cfg = row.config as Record<string, unknown> | undefined;
+  if (cfg !== undefined && cfg.oauth !== undefined && cfg.oauth !== null) {
+    if (typeof cfg.oauth !== "object" || Array.isArray(cfg.oauth)) {
+      throw new Error("config.oauth 必须是对象（至少包含 credentialKey: 'mcp-client/<id>'）");
+    }
+    const credKey = (cfg.oauth as Record<string, unknown>).credentialKey;
+    if (typeof credKey !== "string" || !/^mcp-client\/.+/.test(credKey)) {
+      throw new Error("config.oauth.credentialKey 必须是非空字符串且以 mcp-client/ 开头");
+    }
+    if (cfg.transport === "stdio") {
+      throw new Error("stdio 服务器不支持 config.oauth（仅 streamable-http 支持原生 OAuth）");
+    }
+    const headers = cfg.headers;
+    if (headers !== null && typeof headers === "object" && !Array.isArray(headers)) {
+      const hasAuth = Object.keys(headers as Record<string, unknown>).some((key) => key.toLowerCase() === "authorization");
+      if (hasAuth) {
+        throw new Error("不能同时配置 config.oauth 与 headers.Authorization（DSH 0.2.3 会拒绝加载此条目）。请移除 Authorization 请求头或关闭原生 OAuth");
+      }
+    }
+  }
+  if (cfg?.toolLoading !== undefined && cfg.toolLoading !== "eager" && cfg.toolLoading !== "on-demand") {
+    throw new Error('config.toolLoading 只能是 "eager" 或 "on-demand"');
+  }
+  if (cfg?.catalogDescriptionMaxLength !== undefined) {
+    const cap = cfg.catalogDescriptionMaxLength;
+    if (typeof cap !== "number" || !Number.isInteger(cap) || cap < 4) {
+      throw new Error("config.catalogDescriptionMaxLength 必须是大于等于 4 的整数");
+    }
   }
   return row;
 }

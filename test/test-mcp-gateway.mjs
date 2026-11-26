@@ -514,6 +514,266 @@ assert.equal(exprOnDisk.includes("\"`Bearer"), false, "expression must not degra
   assert.equal(oCard?.oauth?.canRefresh, true);
   pass("gateway oauthRefresh hot-updates Authorization without overwriting templates (#80)");
 
+  // 19. #84：多层 cordis.patch.yml（Profile 层 + $DSH_HOME 全局层）共存、按层启停编辑、全局层损坏不拖垮 Profile
+  const homeLayerDir = join(dir, "home-layer");
+  await mkdir(homeLayerDir, { recursive: true });
+  await writeFile(join(dir, "cordis.patch.yml"), [
+    "- id: panel-mcp-profonly",
+    "  name: '@deepseek-ai/dsh-mcp-client'",
+    "  config:",
+    "    serverName: profonly",
+    "    transport: stdio",
+    "    command: node",
+    ""
+  ].join("\n"));
+  await writeFile(join(homeLayerDir, "cordis.patch.yml"), [
+    "- id: home-mcp-global",
+    "  name: '@deepseek-ai/dsh-mcp-client'",
+    "  config:",
+    "    serverName: globalone",
+    "    transport: stdio",
+    "    command: npx",
+    ""
+  ].join("\n"));
+  credGateway.dshHomeOf = () => homeLayerDir;
+  const dualList = await credGateway.list();
+  mcpListResultSchema.parse(dualList);
+  assert.equal(dualList.homePatch?.ok, true);
+  assert.equal(dualList.servers.find((s) => s.serverName === "profonly")?.layer, "profile");
+  assert.equal(dualList.servers.find((s) => s.serverName === "globalone")?.layer, "home");
+  await credGateway.setEnabled({ serverName: "globalone", layer: "home", enabled: false });
+  assert.match(await readFile(join(homeLayerDir, "cordis.patch.yml"), "utf8"), /disabled: true/);
+  assert.equal((await readFile(join(dir, "cordis.patch.yml"), "utf8")).includes("globalone"), false, "改全局层不能污染 profile patch");
+  // 全局层损坏时只报 homePatch.ok = false，profile 列表仍完整可用
+  await writeFile(join(homeLayerDir, "cordis.patch.yml"), "not: [valid: yaml\n");
+  const brokenHomeList = await credGateway.list();
+  assert.equal(brokenHomeList.patch.ok, true);
+  assert.equal(brokenHomeList.homePatch?.ok, false);
+  assert.equal(brokenHomeList.servers.some((s) => s.serverName === "profonly"), true);
+  await writeFile(join(homeLayerDir, "cordis.patch.yml"), "[]\n");
+  pass("gateway supports multi-layer profile + home cordis.patch.yml with isolated error reporting (#84)");
+
+  // 20. #102：client 行的 toolLoading: on-demand / catalogDescriptionMaxLength 往返与 listTools 元数据
+  const odSaved = await credGateway.save({
+    input: {
+      serverName: "ondemandsrv",
+      transport: "streamable-http",
+      url: "https://od.example.com/mcp",
+      toolLoading: "on-demand",
+      catalogDescriptionMaxLength: 96
+    },
+    enabled: false
+  });
+  assert.equal(odSaved.server.toolLoading, "on-demand");
+  assert.equal(odSaved.server.catalogDescriptionMaxLength, 96);
+  const odTools = await credGateway.listTools({ serverName: "ondemandsrv" });
+  assert.equal(odTools.toolLoading, "on-demand");
+  assert.equal(odTools.loaderToolName, "mcp__ondemandsrv__load_tools");
+  pass("gateway persists toolLoading: on-demand and exposes loader metadata in listTools (#102)");
+
+  // 21. #104：原生 client OAuth 完整闭环（单飞并发 poll、cancel 立即停服、DCR 换端口重注册 + client_secret、credentials.modifyRecord、oauth-to-native 迁移）
+  const credRecords = new Map();
+  const oauth23Dir = join(dir, "oauth23");
+  await mkdir(oauth23Dir, { recursive: true });
+  await writeFile(join(oauth23Dir, "cordis.patch.yml"), "[]\n");
+  const ctx23 = new Context();
+  ctx23.baseUrl = pathToFileURL(oauth23Dir).href + "/";
+  ctx23.provide("loader", { entries: function* () {} });
+  ctx23.provide("tools", { schemas: () => [] });
+  ctx23.provide("credentials", {
+    resolve: async () => undefined,
+    readRecord: async (key) => credRecords.get(key),
+    modifyRecord: async (key, fn) => {
+      const next = await fn(credRecords.get(key));
+      if (next === undefined) credRecords.delete(key);
+      else credRecords.set(key, next);
+    },
+    deleteRecord: async (key) => { credRecords.delete(key); }
+  });
+  ctx23.provide("settings", {
+    describe: () => ({ id: "mcp-manager", config: { servers: {} } }),
+    mutate: async () => {}
+  });
+  ctx23.provide("mcpManager", {
+    list: () => [],
+    probe: async () => ({ ok: true, tools: [] }),
+    restart: async () => {},
+    startAuthorization: async () => {},
+    cancelAuthorization: async () => {},
+    signOut: async () => {}
+  });
+
+  const gw23 = new McpManagerGateway(ctx23);
+  const gw23Home = join(oauth23Dir, "home");
+  await mkdir(gw23Home, { recursive: true });
+  gw23.dshHomeOf = () => gw23Home;
+
+  // 21a. 拒绝同时配置 oauth 与 Authorization 头
+  await assert.rejects(
+    () =>
+      gw23.save({
+        targetSource: "client",
+        input: {
+          serverName: "badcombo",
+          transport: "streamable-http",
+          url: "https://native.example.com/mcp",
+          headers: { Authorization: "Bearer nope" },
+          oauth: { credentialKey: "mcp-client/badcombo" }
+        },
+        enabled: false
+      }),
+    /Authorization/i
+  );
+
+  // 21b. 保存原生 OAuth client 行，验证单飞并发 poll + DCR + client_secret + credentials.modifyRecord
+  await gw23.save({
+    targetSource: "client",
+    input: {
+      serverName: "nativecli",
+      transport: "streamable-http",
+      url: "https://native.example.com/mcp",
+      oauth: { credentialKey: "mcp-client/nativecli" }
+    },
+    enabled: false
+  });
+  let tokenHits = 0;
+  let lastTokenBody = "";
+  const registeredRedirects = [];
+  gw23.fetchImpl = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/.well-known/oauth-protected-resource")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          resource: "https://native.example.com/mcp",
+          authorization_servers: ["https://auth.native.example.com"]
+        })
+      };
+    }
+    if (u.includes("/.well-known/oauth-authorization-server")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          issuer: "https://auth.native.example.com",
+          authorization_endpoint: "https://auth.native.example.com/authorize",
+          token_endpoint: "https://auth.native.example.com/token",
+          registration_endpoint: "https://auth.native.example.com/register"
+        })
+      };
+    }
+    if (u === "https://auth.native.example.com/register") {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      registeredRedirects.push(body.redirect_uris?.[0]);
+      return {
+        ok: true,
+        status: 201,
+        headers: new Headers(),
+        json: async () => ({
+          client_id: "dcr-client-" + registeredRedirects.length,
+          client_secret: "dcr-secret-xyz"
+        })
+      };
+    }
+    if (u === "https://auth.native.example.com/token") {
+      tokenHits += 1;
+      lastTokenBody = String(init?.body ?? "");
+      await new Promise((r) => setTimeout(r, 120));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          access_token: "native-at-1",
+          token_type: "Bearer",
+          refresh_token: "native-rt-1",
+          expires_in: 3600,
+          scope: "mcp:read"
+        })
+      };
+    }
+    return { ok: false, status: 404, headers: new Headers(), json: async () => ({}), text: async () => "" };
+  };
+
+  const started = await gw23.oauthStart({ serverName: "nativecli", source: "client" });
+  assert.equal(started.mode, "native");
+  assert.equal(registeredRedirects.length, 1);
+  const authParsed = new URL(started.authUrl);
+  const stateParam = authParsed.searchParams.get("state");
+  assert.ok(stateParam && stateParam.length >= 20, "state 必须为强随机值");
+
+  // 触发本地回调
+  const cbRes = await fetch(started.redirectUri + "?code=code-once&state=" + encodeURIComponent(stateParam));
+  assert.equal(cbRes.status, 200);
+  await new Promise((r) => setTimeout(r, 25));
+
+  // 并发 3 次 oauthPoll，验证单飞保护确保 /token 只请求一次
+  const [p1, p2, p3] = await Promise.all([
+    gw23.oauthPoll({ flowId: started.flowId }),
+    gw23.oauthPoll({ flowId: started.flowId }),
+    gw23.oauthPoll({ flowId: started.flowId })
+  ]);
+  assert.equal(tokenHits, 1, "并发 oauthPoll 必须单飞，/token 只能调一次，实际 " + tokenHits);
+  assert.match(lastTokenBody, /client_secret=dcr-secret-xyz/, "token 交换必须携带 DCR 返回的 client_secret");
+  assert.equal([p1, p2, p3].some((p) => p.status === "failed"), false, "并发 poll 不得误判失败");
+  assert.equal([p1, p2, p3].some((p) => p.status === "done" && p.phase === "authorized"), true, "并发 poll 中应有一路返回 done/authorized");
+
+  // 验证 credentials.modifyRecord 写入了标准 DSH 0.2.3 mcp-oauth-grant 与 mcp-oauth-client 记录，且 patch 里没有明文 token
+  const grantRec = credRecords.get("mcp-client/nativecli");
+  assert.equal(grantRec?.kind, "grant");
+  assert.equal(grantRec?.payload?.type, "mcp-oauth-grant");
+  assert.equal(grantRec?.payload?.serverUrl, new URL("https://native.example.com/mcp").href);
+  assert.equal(grantRec?.payload?.tokens?.access_token, "native-at-1");
+  assert.ok(credRecords.has(grantRec?.payload?.clientKey), "必须同步写入 mcp-oauth-client 记录");
+  assert.equal((await readFile(join(oauth23Dir, "cordis.patch.yml"), "utf8")).includes("native-at-1"), false, "明文令牌不得写入 cordis.patch.yml");
+
+  // 21c. oauthCancel 立即关闭本地回调监听
+  const started2 = await gw23.oauthStart({ serverName: "nativecli", source: "client" });
+  const cancelRes = await gw23.oauthCancel({ flowId: started2.flowId, serverName: "nativecli", source: "client" });
+  assert.equal(cancelRes.cancelled, true);
+  await assert.rejects(() => gw23.oauthPoll({ flowId: started2.flowId }), /不存在|已经结束/);
+
+  // 21d. 旧版 OAuth 行一键迁移到原生 OAuth (oauth-to-native) + DCR 换端口重新注册验证
+  await gw23.save({
+    targetSource: "client",
+    input: {
+      serverName: "legacymig",
+      transport: "streamable-http",
+      url: "https://native.example.com/mcp",
+      headers: { Authorization: "Bearer old-legacy-token" }
+    },
+    enabled: false
+  });
+  await saveOAuthRecord(gw23Home, "legacymig", {
+    accessToken: "old-legacy-token",
+    refreshToken: "old-rt",
+    tokenType: "Bearer",
+    clientId: "stale-dcr-id",
+    redirectUri: "http://127.0.0.1:11111/oauth/callback",
+    serverUrl: "https://native.example.com/mcp",
+    scope: "mcp:write"
+  });
+  // 先测旧版模式在新端口下必须重新走 DCR（不能复用绑定在 :11111 的旧 clientId）
+  const beforeRegCount = registeredRedirects.length;
+  const legacyFlow = await gw23.oauthStart({ serverName: "legacymig", source: "client" });
+  assert.equal(registeredRedirects.length, beforeRegCount + 1, "端口变化后必须重新执行 DCR 注册");
+  assert.equal(new URL(legacyFlow.authUrl).searchParams.get("client_id") !== "stale-dcr-id", true);
+  await gw23.oauthCancel({ flowId: legacyFlow.flowId, serverName: "legacymig", source: "client" });
+
+  // 再测一键迁移到原生 OAuth
+  const migNative = await gw23.migrate({ action: "oauth-to-native", serverName: "legacymig", source: "client" });
+  assert.equal(migNative.ok, true);
+  assert.equal(migNative.server.oauthConfig?.credentialKey, "mcp-client/legacymig");
+  assert.equal(migNative.server.oauthConfig?.scope, "mcp:write");
+  const patchAfterMig = await readFile(join(oauth23Dir, "cordis.patch.yml"), "utf8");
+  assert.equal(patchAfterMig.includes("old-legacy-token"), false, "迁移到原生 OAuth 后必须清除旧明文 Authorization 头");
+  assert.match(patchAfterMig, /credentialKey: mcp-client\/legacymig/);
+  gw23.dispose();
+  pass("native client OAuth single-flight poll, cancel, DCR port re-registration, credentials grant, and migration work (#104)");
+
 } finally {
   await rm(dir, { recursive: true, force: true });
 }
