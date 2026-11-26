@@ -341,19 +341,28 @@ check("the MCP panel carries a how-it-works button that toggles the doc block", 
   storedTab = "mcp";
   let section = renderSection();
   assert.equal(section.props.className, "MCP_section");
-  const buttons = section.props.children[0].props.children.filter((child) => child && child.type === "button");
-  assert.equal(buttons.length, 2, "head should hold the how-it-works button plus refresh");
-  assert.equal(buttons[0].props["aria-expanded"], false);
-  assert.equal(buttons[0].props.children, "注册机制");
-  assert.equal(section.props.children.filter((child) => child && child.props && child.props.className === "MCP_doc").length, 0);
-  buttons[0].props.onClick();
+  const findAllNodes = (node, pred, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    if (Array.isArray(node)) { for (const child of node) findAllNodes(child, pred, out); return out; }
+    if (pred(node)) out.push(node);
+    if (node.props && node.props.children !== undefined) findAllNodes(node.props.children, pred, out);
+    return out;
+  };
+  const docBtn = findAllNodes(section, (n) => n.type === "button" && n.props["aria-label"] === "机制说明")[0];
+  const refreshBtn = findAllNodes(section, (n) => n.type === "button" && n.props["aria-label"] === "刷新")[0];
+  assert.ok(docBtn, "sidebar top bar should hold the how-it-works icon button");
+  assert.ok(refreshBtn, "sidebar top bar should hold the refresh icon button");
+  assert.equal(docBtn.props["aria-expanded"], false);
+  assert.equal(findAllNodes(section, (n) => n.props && n.props.className === "MCP_doc").length, 0);
+  docBtn.props.onClick();
   section = renderSection();
-  const doc = section.props.children.find((child) => child && child.props && child.props.className === "MCP_doc");
-  assert.ok(doc, "doc block must render after the toggle");
+  const doc = findAllNodes(section, (n) => n.props && n.props.className === "MCP_doc")[0];
+  assert.ok(doc, "doc modal must render after toggling the how-it-works button");
   const text = doc.props.children.map((child) => String(child.props.children)).join(" | ");
-  assert.ok(text.includes("DSH 的 MCP 注册机制"), "doc must explain the registration mechanism");
+  assert.ok(text.includes("DSH 的 MCP 注册与运行机制"), "doc must explain the registration mechanism");
   assert.ok(text.includes("!!js"), "doc must explain the !!js expression rule");
   assert.ok(text.includes("cordis.patch.yml"), "doc must name the config file");
+  assert.equal(text.includes("原文"), false, "doc must no longer use the old 原文 wording");
   storedTab = null;
 });
 check("the merged panel icon is the shipped SVG, and tab/dark-theme styles survive", () => {

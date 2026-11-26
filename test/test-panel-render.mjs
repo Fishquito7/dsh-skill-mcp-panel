@@ -700,45 +700,36 @@ const assert = (cond, message) => { if (!cond) throw new Error(message); };
   });
 }
 
-// ── 7. MCP 页签：外壳与 #46 通知 ──────────────────────────────────────────
+// ── 7. MCP 页签：主从双栏工作台外壳与 #46 外来行诊断 ───────────────────────
 {
   reset(skills, "mcp");
   const view = await mount(mcpFace);
-  check("MCP tab renders single-column with data-tab=mcp", () => {
+  check("MCP tab renders full-bleed workbench with data-tab=mcp", () => {
     assert(view.page.props["data-tab"] === "mcp", "data-tab must follow the tab: " + view.page.props["data-tab"]);
     assert(view.section.props.className === "MCP_section", "MCP root changed: " + view.section.props.className);
-    assert(byClass(view.section, "SKV_rail").length === 0 && byClass(view.section, "SKV_pane").length === 0, "rail/pane must not render on the MCP tab");
-    assert(byClass(view.section, "SKV_searchBox").length === 0, "search box must not render on the MCP tab");
+    assert(byClass(view.section, "MCP_sidebar").length === 1 && byClass(view.section, "MCP_workspace").length === 1, "master-detail sidebar + workspace missing");
+    assert(byClass(view.section, "SKV_rail").length === 0 && byClass(view.section, "SKV_pane").length === 0, "skills rail/pane must not render on the MCP tab");
   });
-  check("MCP page renders the foreign-rows notice (#46)", () => {
-    const texts = findAll(view.section, (n) => typeof n.props.className === "string" && n.props.className === "SKV_noticeText");
-    const lines = [];
-    for (const node of texts) {
-      const kids = node.props.children;
-      if (Array.isArray(kids)) for (const kid of kids) lines.push(String(kid.props ? kid.props.children : kid));
-      else lines.push(String(kids));
-    }
-    const all = lines.join(" | ");
+  check("MCP 工作台渲染外来行诊断横幅（#46）", () => {
+    const alerts = byClass(view.section, "MCP_alert");
+    const all = JSON.stringify(alerts);
     assert(all.includes("other-row") && all.includes("another"), "foreign rows not listed: " + all);
-    assert(all.includes("受管块内还有 2 条"), "expected the count of non-panel rows: " + all);
+    assert(all.includes("受管块内有 2 条"), "expected the count of non-panel rows: " + all);
     assert(all.includes("panel-mcp-a"), "panel rows inside a foreign insert list must be reported: " + all);
-    assert(all.includes("暂不管理"), "second line wording missing: " + all);
   });
-  check("foreign notice offers 移出受管块 / 查看机制 next to 刷新", () => {
-    const buttons = findAll(view.section, (n) => n.type === "button" && typeof n.props.className === "string" && n.props.className === "SKV_noticeButton");
-    const actions = buttons.map((n) => n.props["data-action"]).filter(Boolean);
-    assert(actions.includes("evacuate"), "missing the evacuate button: " + JSON.stringify(actions));
-    assert(actions.includes("foreign-doc"), "missing the how-it-works button: " + JSON.stringify(actions));
-    const labels = buttons.map((n) => n.props.children).join("|");
-    assert(labels.includes("刷新"), "refresh button disappeared: " + labels);
+  check("外来行横幅提供「移出受管块」与「详情」按钮", () => {
+    const evacBtn = findAll(view.section, (n) => n.type === "button" && n.props["data-action"] === "evacuate")[0];
+    const docBtn = findAll(view.section, (n) => n.type === "button" && n.props["data-action"] === "foreign-doc")[0];
+    assert(evacBtn !== undefined, "missing the evacuate button");
+    assert(docBtn !== undefined, "missing the foreign-doc button");
   });
-  check("查看机制 explains the block, why the row is there, and that it is harmless", () => {
+  check("点「详情」弹出说明模态框解释受管块与无害性", () => {
     const docBtn = findAll(view.section, (n) => n.type === "button" && n.props["data-action"] === "foreign-doc")[0];
     docBtn.props.onClick();
     const opened = paint(mcpFace);
-    const text = JSON.stringify(findAll(opened.section, (n) => typeof n.props.className === "string" && n.props.className === "MCP_doc" || String(n.props.className ?? "").includes("MCP_doc")));
-    assert(text.includes("受管块与「外来行」"), "doc title missing");
-    assert(text.includes("没有任何功能影响"), "doc must say the row is harmless: " + text.slice(0, 200));
+    const text = JSON.stringify(byClass(opened.section, "MCP_doc"));
+    assert(text.includes("受管块与外来条目说明"), "doc title missing: " + text.slice(0, 200));
+    assert(text.includes("不影响任何功能"), "doc must say the row is harmless: " + text.slice(0, 200));
     assert(text.includes("移出受管块"), "doc must explain the move action");
   });
   evacCalls.length = 0;
@@ -749,8 +740,9 @@ const assert = (cond, message) => { if (!cond) throw new Error(message); };
     assert(evacBtn, "evacuate button missing on the fresh render");
     assert(evacCalls.length === 1, "evacuateForeign should be called exactly once, got " + evacCalls.length);
   });
-  check("MCP switch (round switch) is untouched", () => {
-    assert(byClass(view.section, "SKV_switch").length === 1, "MCP card should keep the round switch");
+  check("MCP 目录行与详情栏保留圆角开关且不包含旧「原文」字眼", () => {
+    assert(byClass(view.section, "SKV_switch").length >= 1, "MCP workbench should keep round switch");
+    assert(!JSON.stringify(view.section).includes("原文"), "new MCP UI must not contain old 原文 wording");
   });
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
@@ -867,27 +859,30 @@ const renderChild = (element) => {
   });
 }
 
-// ── 12. Issue #77：MCP 工具清单筛选 + 全选/全不选 ─────────────────────────
+// ── 12. Issue #77：MCP 工具权限子页签筛选 + 全选/全不选 ────────────────────
 {
   reset(skills, "mcp");
   toolFilterCalls.length = 0;
   let view = await mount(mcpFace);
-  const toolsBtn = findAll(view.section, (n) => n.type === "button" && n.props.children === "工具")[0];
-  check("MCP 卡片有「工具」按钮（#77 的前置）", () => {
-    assert(toolsBtn !== undefined, "tools button missing");
+  // 首台服务器自动选中；切换到右侧「工具权限」子页签（不再在列表外展开）
+  const toolsTab = findAll(view.section, (n) => n.type === "button" && n.props["data-tab-id"] === "tools")[0];
+  check("MCP 详情区提供独立「工具权限」子页签（#77 的前置）", () => {
+    assert(toolsTab !== undefined, "tools sub-tab missing");
   });
-  toolsBtn.props.onClick();
+  toolsTab.props.onClick();
+  await flush();
+  view = await mount(mcpFace);
   await flush();
   view = await mount(mcpFace);
   const filterInput = () => findAll(view.section, (n) => n.type === "input" && n.props["data-role"] === "tool-search")[0];
-  check("工具清单出现筛选框（#77）", () => {
+  check("工具权限页出现筛选框（#77）", () => {
     assert(filterInput() !== undefined, "tool filter input missing");
   });
   check("未筛选时列出三台工具", () => {
     const rows = findAll(view.section, (n) => typeof n.props.className === "string" && n.props.className.includes("MCP_toolRow"));
     assert(rows.length === 3, "expected 3 tool rows after open, got " + rows.length);
   });
-  filterInput().props.onChange({ currentTarget: { value: "beta" } });
+  filterInput().props.onChange({ target: { value: "beta" } });
   view = await mount(mcpFace);
   check("筛选后只剩匹配的工具（#77）", () => {
     const rows = findAll(view.section, (n) => typeof n.props.className === "string" && n.props.className.includes("MCP_toolRow"));
@@ -899,7 +894,7 @@ const renderChild = (element) => {
   });
   selectNone.props.onClick();
   view = await mount(mcpFace);
-  const saveBtn = findAll(view.section, (n) => n.type === "button" && n.props.children === "保存禁用列表")[0];
+  const saveBtn = findAll(view.section, (n) => n.type === "button" && n.props.children === "保存工具权限")[0];
   saveBtn.props.onClick();
   await flush();
   check("全不选 + 保存写回禁用列表（#77）", () => {
@@ -910,7 +905,7 @@ const renderChild = (element) => {
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
-// ── 13. MCP 服务器搜索（卡片过滤）─────────────────────────────────────────
+// ── 13. MCP 左侧目录搜索（按名称 / URL / 参数过滤）─────────────────────────
 {
   const multiFace = {
     ...mcpFace,
@@ -926,35 +921,35 @@ const renderChild = (element) => {
   };
   reset(skills, "mcp");
   let view = await mount(multiFace);
-  const cardCount = () => byClass(view.section, "MCP_card").length;
-  const mcpSearch = () => findAll(view.section, (n) => n.type === "input" && n.props["data-role"] === "server-search")[0];
-  check("MCP 页默认列出全部服务器卡片", () => {
-    assert(cardCount() === 3, "expected 3 cards, got " + cardCount());
+  const rowCount = () => byClass(view.section, "MCP_row").length;
+  const mcpSearch = () => findAll(view.section, (n) => n.type === "input" && n.props["data-role"] === "mcp-search")[0];
+  check("MCP 左侧目录默认列出全部服务器", () => {
+    assert(rowCount() === 3, "expected 3 sidebar rows, got " + rowCount());
   });
-  check("MCP 页有服务器搜索框", () => {
+  check("MCP 左侧目录有搜索框", () => {
     assert(mcpSearch() !== undefined, "MCP server search input missing");
   });
-  mcpSearch().props.onChange({ currentTarget: { value: "linear" } });
+  mcpSearch().props.onChange({ target: { value: "linear" } });
   view = await mount(multiFace);
-  check("按服务器名过滤卡片", () => {
-    assert(cardCount() === 1, "expected 1 card for name match, got " + cardCount());
+  check("按服务器名过滤目录", () => {
+    assert(rowCount() === 1, "expected 1 row for name match, got " + rowCount());
   });
-  mcpSearch().props.onChange({ currentTarget: { value: "search.example" } });
+  mcpSearch().props.onChange({ target: { value: "search.example" } });
   view = await mount(multiFace);
-  check("按 URL 过滤卡片", () => {
-    assert(cardCount() === 1, "expected 1 card for url match, got " + cardCount());
+  check("按 URL 过滤目录", () => {
+    assert(rowCount() === 1, "expected 1 row for url match, got " + rowCount());
   });
-  mcpSearch().props.onChange({ currentTarget: { value: "--stdio" } });
+  mcpSearch().props.onChange({ target: { value: "--stdio" } });
   view = await mount(multiFace);
-  check("按命令参数过滤卡片", () => {
-    assert(cardCount() === 1, "expected 1 card for args match, got " + cardCount());
+  check("按命令参数过滤目录", () => {
+    assert(rowCount() === 1, "expected 1 row for args match, got " + rowCount());
   });
-  mcpSearch().props.onChange({ currentTarget: { value: "nope-zzz" } });
+  mcpSearch().props.onChange({ target: { value: "nope-zzz" } });
   view = await mount(multiFace);
-  check("无匹配时给出提示且不渲染卡片", () => {
-    assert(cardCount() === 0, "expected 0 cards, got " + cardCount());
-    const subs = findAll(view.section, (n) => n.props.className === "MCP_sub").map((n) => String(n.props.children));
-    assert(subs.includes("没有匹配的 MCP 服务器。"), "missing no-match copy: " + JSON.stringify(subs));
+  check("无匹配时给出提示且目录为空", () => {
+    assert(rowCount() === 0, "expected 0 rows, got " + rowCount());
+    const empties = byClass(view.section, "MCP_sideEmpty").map((n) => String(n.props.children));
+    assert(empties.includes("没有匹配的 MCP 服务器"), "missing no-match copy: " + JSON.stringify(empties));
   });
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
@@ -1053,8 +1048,8 @@ const renderChild = (element) => {
     assert(cssText.includes(".SKV_page[data-tab=skills]>.SKV_pageTop,.SKV_page[data-tab=mcp]>.SKV_pageTop{padding:0 clamp(20px,3vw,40px)}"), "pageTop padding split across tabs");
     assert(cssText.includes(".SKV_page[data-tab=skills]>.SKV_tabs,.SKV_page[data-tab=mcp]>.SKV_tabs{gap:22px;padding:0 clamp(20px,3vw,40px)}"), "tabs gap/padding split across tabs");
   });
-  check("MCP 正文自己居中并滚动，不吃页面的 align-items", () => {
-    assert(/\.SKV_page\[data-tab=mcp\]>\.MCP_section\{[^}]*margin:0 auto[^}]*overflow-y:auto/.test(cssText), "mcp body must center and scroll on its own");
+  check("MCP 正文使用全幅双栏工作台容器（独立滚动、不吃页面居中约束）", () => {
+    assert(/\.SKV_page\[data-tab=mcp\]>\.MCP_section\{[^}]*flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:row/.test(cssText), "mcp body must mount as full-bleed workbench row");
   });
   check("切页签有淡入动画，且 reduced-motion 会关掉它", () => {
     assert(cssText.includes("@keyframes skvTabIn"), "fade keyframes missing");
@@ -1237,13 +1232,13 @@ const renderChild = (element) => {
   sandbox.window.matchMedia = saved;
 }
 
-// MCP 页的窄屏样式：卡片与表单单列（Issue #71）。
+// MCP 页的窄屏样式：主从单栏切换 + 网格折叠单列（Issue #71）。
 {
-  check("MCP 页在窄屏改单列（卡片 + 表单 + 工具栏换行）", () => {
+  check("MCP 工作台在窄屏切换主从单栏并折叠多列网格", () => {
     const cssText = styleTags.map((tag) => String(tag.textContent ?? "")).join(String.fromCharCode(10));
-    assert(cssText.includes("@media (max-width:640px){.MCP_cards{grid-template-columns:minmax(0,1fr)}"), "MCP cards must collapse to one column on narrow screens");
-    assert(cssText.includes(".MCP_form{grid-template-columns:minmax(0,1fr)}"), "MCP form must collapse to one column on narrow screens");
-    assert(cssText.includes(".MCP_toolbar{flex-wrap:wrap}"), "MCP toolbar must wrap on narrow screens");
+    assert(cssText.includes("@media (max-width:860px){"), "MCP responsive breakpoint missing");
+    assert(cssText.includes(".MCP_mobileBack{display:flex}"), "MCP narrow back bar missing");
+    assert(cssText.includes(".MCP_grid2,.MCP_grid3{grid-template-columns:minmax(0,1fr)}"), "MCP grid must collapse to single column on narrow screens");
   });
 }
 
@@ -1274,15 +1269,12 @@ const renderChild = (element) => {
   });
 }
 
-// ── 14. 单卡兜底：一张坏卡片不能再把整片主区带崩（PR #87 的后续）───────────
+// ── 14. 单行兜底：异常条目不能把整片 MCP 工作台带崩（PR #87 / 2.3.11）──────
 {
-  const cardClassCount = (node) => byClass(node, "MCP_card").length;
-  const errorCards = (node) => findAll(node, (n) => n.props["data-card-error"] === "true");
-  const toolbarSearch = (node) => findAll(node, (n) => n.type === "input" && n.props["data-role"] === "server-search").length;
+  const rowCount = (node) => byClass(node, "MCP_row").length;
+  const errorRows = (node) => findAll(node, (n) => n.props["data-row-error"] === "true");
+  const sidebarSearch = (node) => findAll(node, (n) => n.type === "input" && n.props["data-role"] === "mcp-search").length;
 
-  // (1) PR #87 的现场：某一条 servers 缺 serverName（undefined），而 oauthNotice 是 null。
-  //     旧守卫 `oauthNotice?.serverName === server.serverName` 两边都是 undefined，
-  //     相等成立 → 读 null.ok → TypeError → 宿主把整个 main 槽位卸载（主区全黑）。
   const sparseFace = {
     ...mcpFace,
     listMcp: async () => ({
@@ -1296,14 +1288,13 @@ const renderChild = (element) => {
   };
   reset(skills, "mcp");
   let view = await mount(sparseFace);
-  check("缺 serverName 的条目不再把卡片渲染打断（PR #87）", () => {
-    assert(cardClassCount(view.section) === 2, "expected 2 cards, got " + cardClassCount(view.section));
-    assert(errorCards(view.section).length === 0, "both entries should render normally, no fallback card");
+  check("缺 serverName 的条目安全降级为异常行且不阻断其他条目（PR #87）", () => {
+    assert(rowCount(view.section) === 2, "expected 2 sidebar rows, got " + rowCount(view.section));
+    assert(errorRows(view.section).length === 1, "missing-name row should fall back cleanly");
+    const names = byClass(view.section, "MCP_rowName").map((n) => String(n.props.children));
+    assert(names.includes("gh"), "valid sibling gh must still render: " + JSON.stringify(names));
   });
 
-  // (2) 单卡兜底：卡片渲染期间抛错时只换掉这一张卡，其它卡片和页面外壳照旧。
-  //     这里用一个会抛的 `enabled` getter 制造渲染期异常（等同于将来任何一种
-  //     数据形状导致的 TypeError），断言它被 safeServerCard 收住。
   const exploding = { serverName: "boomtown", transport: "stdio", fiberPhase: "active", toolCount: 0, envKeys: [] };
   Object.defineProperty(exploding, "enabled", { get() { throw new Error("boom: enabled getter"); } });
   const boomFace = {
@@ -1322,32 +1313,24 @@ const renderChild = (element) => {
   } catch (error) {
     boomError = error;
   }
-  check("卡片里抛错不再让整个主区变黑（2.3.11 单卡兜底）", () => {
+  check("单行渲染抛错不导致整页白屏（2.3.11 单行兜底）", () => {
     assert(boomError === null, "render threw out of the section: " + (boomError && boomError.message));
     assert(view !== null, "no render result");
-    assert(errorCards(view.section).length === 1, "expected exactly 1 fallback card, got " + errorCards(view.section).length);
-    const names = findAll(view.section, (n) => n.props.className === "MCP_name").map((n) => String(n.props.children));
+    assert(errorRows(view.section).length === 1, "expected 1 fallback row, got " + errorRows(view.section).length);
+    const names = byClass(view.section, "MCP_rowName").map((n) => String(n.props.children));
     assert(names.includes("boomtown") && names.includes("gh"), "both entries should still be listed: " + JSON.stringify(names));
-    assert(toolbarSearch(view.section) === 1, "section toolbar must still render (search input missing)");
-    assert(cardClassCount(view.section) === 2, "expected 2 card slots (1 fallback + 1 normal), got " + cardClassCount(view.section));
+    assert(sidebarSearch(view.section) === 1, "sidebar search must still render");
   });
-  check("兜底卡写着可读的原因与去处（2.3.11）", () => {
-    const card = errorCards(view.section)[0];
-    const text = findAll(card, (n) => n.props !== undefined && typeof n.props.children === "string")
-      .map((n) => String(n.props.children))
-      .join(" | ");
-    assert(text.includes("渲染失败"), "missing failure badge copy: " + text);
-    assert(text.includes("boom: enabled getter"), "missing underlying error message: " + text);
-    assert(text.includes("原文编辑"), "missing recovery hint: " + text);
+  check("异常兜底行显示可读提示与异常标签", () => {
+    const row = errorRows(view.section)[0];
+    const text = JSON.stringify(row);
+    assert(text.includes("数据异常") && text.includes("安全跳过"), "missing fallback copy: " + text);
   });
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
-// ── 15. 启停 MCP：卡片不能被网关信封替换掉（2.3.12 严重回归）───────────────
+// ── 15. 启停 MCP：信封解包正确、重复开关保留 serverName 与 entryId（2.3.12）─
 {
-  // 网关 setEnabled 的返回是信封 `{ server, reconciled }`，不是裸 view。
-  // 旧代码把信封整个塞进卡片槽位 → 卡片信息（名字/传输/命令/地址）全部消失，
-  // 再点开关时 payload.serverName 是 undefined → 宿主报「启用参数无效」。
   const toggleCalls = [];
   const envelope = (enabled) => ({
     server: { serverName: "gh", transport: "stdio", enabled, fiberPhase: enabled ? "active" : "pending", toolCount: 3, envKeys: [], entryId: "panel-mcp-gh" },
@@ -1365,64 +1348,32 @@ const renderChild = (element) => {
       return envelope(enabled);
     }
   };
-  const switchOf = () => findAll(view.section, (n) => n.type === "button" && n.props.role === "switch")[0];
-  const cardNames = () => findAll(view.section, (n) => n.props.className === "MCP_name").map((n) => String(n.props.children));
+  const rowSwitchOf = () => findAll(byClass(view.section, "MCP_row")[0], (n) => n.type === "button" && n.props.role === "switch")[0];
+  const rowNames = () => byClass(view.section, "MCP_rowName").map((n) => String(n.props.children));
 
   reset(skills, "mcp");
   var view = await mount(toggleFace);
-  check("MCP 卡片有启停开关（2.3.12）", () => {
-    assert(switchOf() !== undefined, "switch button missing");
-    assert(JSON.stringify(cardNames()) === JSON.stringify(["gh"]), "unexpected initial cards: " + JSON.stringify(cardNames()));
+  check("MCP 目录行带启停开关（2.3.12）", () => {
+    assert(rowSwitchOf() !== undefined, "switch button missing");
+    assert(JSON.stringify(rowNames()) === JSON.stringify(["gh"]), "unexpected rows: " + JSON.stringify(rowNames()));
   });
 
-  switchOf().props.onClick();
+  rowSwitchOf().props.onClick({ stopPropagation() {} });
   await flush();
   view = paint(toggleFace);
-  check("停用之后卡片信息仍在（名字/开关状态都对）", () => {
-    assert(JSON.stringify(cardNames()) === JSON.stringify(["gh"]), "card lost its identity after toggle: " + JSON.stringify(cardNames()));
-    const sw = switchOf();
-    assert(sw !== undefined, "switch disappeared after toggle");
-    assert(sw.props["aria-checked"] === false, "switch should read disabled, got " + JSON.stringify(sw.props["aria-checked"]));
-    assert(toggleCalls.length === 1 && toggleCalls[0].serverName === "gh", "first call payload wrong: " + JSON.stringify(toggleCalls));
+  check("停用后目录行身份仍在且状态同步（2.3.12）", () => {
+    assert(JSON.stringify(rowNames()) === JSON.stringify(["gh"]), "row lost identity after toggle");
+    assert(rowSwitchOf().props["aria-checked"] === false, "switch should read disabled");
+    assert(toggleCalls.length === 1 && toggleCalls[0].serverName === "gh", "first call payload wrong");
   });
 
-  switchOf().props.onClick();
+  rowSwitchOf().props.onClick({ stopPropagation() {} });
   await flush();
   view = paint(toggleFace);
-  check("再开一次仍带着 serverName，不会「参数无效」", () => {
-    assert(toggleCalls.length === 2, "expected 2 toggle calls, got " + toggleCalls.length);
-    assert(toggleCalls[1].serverName === "gh", "second call must still carry serverName, got " + JSON.stringify(toggleCalls[1]));
-    assert(toggleCalls[1].entryId === "panel-mcp-gh", "second call must still carry entryId, got " + JSON.stringify(toggleCalls[1]));
-    assert(switchOf().props["aria-checked"] === true, "switch should read enabled again");
-  });
-
-  // 卡片身份已经坏掉（没有 serverName）时，绝不把 undefined 发给宿主，而是刷新列表自愈。
-  const brokenCalls = [];
-  let brokenListCalls = 0;
-  const brokenFace = {
-    ...mcpFace,
-    listMcp: async () => {
-      brokenListCalls += 1;
-      return {
-        servers: [{ transport: "stdio", enabled: true, fiberPhase: "active", toolCount: 0, envKeys: [] }],
-        externalServers: [],
-        patch: { path: "C:/p/cordis.patch.yml", ok: true, error: null, foreign: [] }
-      };
-    },
-    setEnabledMcp: async (serverName, enabled, entryId) => {
-      brokenCalls.push({ serverName, enabled, entryId });
-      return envelope(!enabled);
-    }
-  };
-  reset(skills, "mcp");
-  view = await mount(brokenFace);
-  const listCallsBefore = brokenListCalls;
-  switchOf().props.onClick();
-  await flush();
-  view = await mount(brokenFace);
-  check("卡片身份坏了：不发无效请求，改成刷新列表自愈", () => {
-    assert(brokenCalls.length === 0, "must not call setEnabled with a missing serverName, got " + JSON.stringify(brokenCalls));
-    assert(brokenListCalls > listCallsBefore, "expected a list reload to self-heal, got " + brokenListCalls + " (was " + listCallsBefore + ")");
+  check("再次启用仍携带 serverName 与 entryId，不报参数无效", () => {
+    assert(toggleCalls.length === 2, "expected 2 toggle calls");
+    assert(toggleCalls[1].serverName === "gh" && toggleCalls[1].entryId === "panel-mcp-gh", "second call missing identity");
+    assert(rowSwitchOf().props["aria-checked"] === true, "switch should read enabled again");
   });
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
@@ -1459,7 +1410,7 @@ const renderChild = (element) => {
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
-// ── 16. #92：MCP 工具描述直接展示、卡片/抽屉给出模型可见计数；停用卡不误报 0 个工具 ─
+// ── 16. #92：MCP 目录与工具权限页展示可见数与工具描述，停用行标「已停用」──
 {
   const visFace = {
     ...mcpFace,
@@ -1485,59 +1436,64 @@ const renderChild = (element) => {
   };
   reset(skills, "mcp");
   let view = await mount(visFace);
-  const cards = () => byClass(view.section, "MCP_card");
-  check("MCP 卡片区分已停用与已连接工具可见数（#92）", () => {
-    const ghMeta = byClass(cards()[0], "MCP_meta")[0];
-    const ghText = findAll(ghMeta, (n) => typeof n.props.children === "string").map((n) => n.props.children).join("");
-    assert(ghText.includes("2/3") && ghText.includes("1"), "expected visible/total and filtered count on active card, got: " + ghText);
-    const stoppedMeta = byClass(cards()[1], "MCP_meta")[0];
-    const stoppedText = findAll(stoppedMeta, (n) => typeof n.props.children === "string").map((n) => n.props.children).join("");
-    assert(stoppedText.includes("已停用") && !stoppedText.includes("0 个工具"), "stopped card must not say 0 tools: " + stoppedText);
+  const rows = () => byClass(view.section, "MCP_row");
+  check("MCP 目录与子页签区分已停用与已连接工具可见数（#92）", () => {
+    const stoppedTag = byClass(rows()[1], "MCP_rowTag")[0]?.props.children;
+    assert(stoppedTag === "已停用", "stopped row should show 已停用, got: " + stoppedTag);
+    const toolsBadge = byClass(view.section, "MCP_subTabCount")[0]?.props.children;
+    assert(toolsBadge === "2/3", "expected 2/3 visible/total badge on Tools tab, got: " + toolsBadge);
   });
-  const toolsBtn = findAll(cards()[0], (n) => n.type === "button" && n.props.children === "工具")[0];
-  toolsBtn.props.onClick();
+  findAll(view.section, (n) => n.type === "button" && n.props["data-tab-id"] === "tools")[0].props.onClick();
   await flush();
   view = await mount(visFace);
-  check("工具清单直接渲染每个工具的描述与模型可见总数（#92）", () => {
+  await flush();
+  view = await mount(visFace);
+  check("工具权限页直接渲染工具短名、描述与模型可见总数（#92）", () => {
     const descs = byClass(view.section, "MCP_toolDesc").map((n) => n.props.children);
     assert(descs.includes("Alpha 工具描述") && descs.includes("Beta 工具描述"), "expected visible descriptions, got " + JSON.stringify(descs));
-    const hints = byClass(view.section, "MCP_hint").map((n) => String(n.props.children ?? ""));
-    assert(hints.some((h) => h.includes("对模型可见 2/3") && h.includes("已过滤 1")), "expected agent visibility summary, got " + JSON.stringify(hints));
+    const pills = byClass(view.section, "MCP_pill").map((n) => String(n.props.children ?? ""));
+    assert(pills.some((h) => h.includes("模型可见 2/3") && h.includes("已隐藏 1")), "expected agent visibility summary, got " + JSON.stringify(pills));
   });
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
-// ── 17. #93：MCP 表单输入 ${credential:REF} 不裹 !!js 且自动启用 expandTemplates ─
+// ── 17. 新建工作台：${credential:REF} (#93) + 粘贴 JSON 导入 + 创建前探针 ─────
 {
   const savedPayloads = [];
+  const probedPayloads = [];
   const formFace = {
     ...mcpFace,
-    saveMcp: async (payload) => { savedPayloads.push(payload); return { server: { ...payload.input, enabled: true, fiberPhase: "active", toolCount: 0, envKeys: [], headerKeys: [] }, reconciled: true }; }
+    saveMcp: async (inp) => { savedPayloads.push(inp); return { server: { ...inp, enabled: true, fiberPhase: "active", toolCount: 0, envKeys: [], headerKeys: [] }, reconciled: true }; },
+    testMcp: async (p) => { probedPayloads.push(p); return { ok: true, tools: [{ name: "mcp__cred-ui__ping" }] }; }
   };
   reset(skills, "mcp");
   let view = await mount(formFace);
-  const mcpDialogEl = () => findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  const renderMcpDialog = () => renderChild(mcpDialogEl()).tree;
-  const addBtn = byClass(view.section, "MCP_add")[0];
-  addBtn.props.onClick();
+  byClass(view.section, "MCP_addBtn")[0].props.onClick();
   view = await mount(formFace);
-  let d = renderMcpDialog();
-  findAll(d, (n) => n.type === "input")[0].props.onChange({ target: { value: "cred-ui" } });
-  findAll(d, (n) => n.type === "button" && n.props.children === "HTTP")[0].props.onClick();
+
+  // 先测 JSON 快速导入
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "粘贴 JSON 导入")[0].props.onClick();
   view = await mount(formFace);
-  d = renderMcpDialog();
-  findAll(d, (n) => n.type === "input")[1].props.onChange({ target: { value: "https://example.com/${credential:MY_PATH}/mcp" } });
-  findAll(d, (n) => n.type === "button" && n.props.children === "Bearer 令牌")[0].props.onClick();
+  const jsonArea = findAll(view.section, (n) => n.type === "textarea")[0];
+  jsonArea.props.onChange({ target: { value: JSON.stringify({ mcpServers: { "cred-ui": { url: "https://example.com/${credential:MY_PATH}/mcp", headers: { Authorization: "Bearer ${credential:MY_API_TOKEN}" } } } }) } });
   view = await mount(formFace);
-  d = renderMcpDialog();
-  const bearerInput = findAll(d, (n) => n.type === "input" && n.props.placeholder === "eyJ… 或 ${MCP_TOKEN}")[0];
-  bearerInput.props.onChange({ target: { value: "${credential:MY_API_TOKEN}" } });
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "解析并填充表单")[0].props.onClick();
   view = await mount(formFace);
-  d = renderMcpDialog();
-  const saveBtn = findAll(d, (n) => n.type === "button" && n.props.children === "保存")[0];
-  saveBtn.props.onClick();
+
+  // 创建前测试连接
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "测试连接")[0].props.onClick();
   await flush();
-  check("MCP 表单保存 ${credential:REF} 保持纯字符串且自动开启 expandTemplates（#93）", () => {
+  view = await mount(formFace);
+  check("新建工作台支持粘贴 JSON 导入并在创建前直接测试连接", () => {
+    assert(probedPayloads.length === 1 && probedPayloads[0].input?.serverName === "cred-ui", "expected pre-create probe with parsed JSON input: " + JSON.stringify(probedPayloads));
+    const probeBox = byClass(view.section, "MCP_probeBox")[0];
+    assert(probeBox !== undefined && probeBox.props["data-ok"] === "true", "probe result box missing");
+  });
+
+  // 提交创建
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "创建服务器")[0].props.onClick();
+  await flush();
+  check("新建工作台保存 ${credential:REF} 保持纯字符串且自动开启 expandTemplates（#93）", () => {
     assert(savedPayloads.length === 1, "expected 1 save call, got " + savedPayloads.length);
     const inp = savedPayloads[0];
     assert(inp.url === "https://example.com/${credential:MY_PATH}/mcp", "url must not be wrapped in __jsExpr: " + JSON.stringify(inp.url));
@@ -1695,84 +1651,62 @@ const renderChild = (element) => {
   reset(skills, "mcp");
   let view = await mount(mcpModalFace);
 
-  check("MCP 首页卡片移除 OAuth 按钮，需要重认证时显示提示徽章并点开设置", () => {
-    const cardBtns = byClass(view.section, "MCP_actionBtn").map((n) => n.props.children);
-    assert(!cardBtns.includes("OAuth 登录") && !cardBtns.includes("重新登录") && !cardBtns.includes("断开登录"), "home card should not clutter with OAuth buttons: " + JSON.stringify(cardBtns));
-    const warnBadge = byClass(view.section, "MCP_badgeBtn")[0];
-    assert(warnBadge !== undefined && warnBadge.props.children === "需重新认证", "needsReauth badge missing");
+  check("左侧目录保持极简无多余按钮，右侧详情直接展示 OAuth 重新授权/刷新/断开", () => {
+    const sidebarBtns = findAll(byClass(view.section, "MCP_sidebar")[0], (n) => n.type === "button").map((n) => n.props.children);
+    assert(!sidebarBtns.includes("OAuth 登录") && !sidebarBtns.includes("原文") && !sidebarBtns.includes("删除"), "sidebar must stay clean: " + JSON.stringify(sidebarBtns));
+    const wsBtns = findAll(byClass(view.section, "MCP_workspace")[0], (n) => n.type === "button").map((n) => n.props.children);
+    assert(wsBtns.includes("重新授权") && wsBtns.includes("刷新令牌") && wsBtns.includes("断开登录"), "expected inline OAuth controls, got " + JSON.stringify(wsBtns));
   });
-
-  // 点「需重新认证」直接进设置弹窗并显示重新认证 / 刷新令牌 / 断开登录
-  byClass(view.section, "MCP_badgeBtn")[0].props.onClick();
-  view = await mount(mcpModalFace);
-  let mcpDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  let renderedDlg = renderChild(mcpDlg).tree;
-  check("点开已有 OAuth 服务器设置直接选中 OAuth 并提供重新认证/刷新/断开", () => {
-    const btnTexts = findAll(renderedDlg, (n) => n.type === "button").map((n) => n.props.children);
-    assert(btnTexts.includes("重新认证") && btnTexts.includes("刷新令牌") && btnTexts.includes("断开登录"), "expected OAuth settings controls, got " + JSON.stringify(btnTexts));
-  });
-  findAll(renderedDlg, (n) => n.type === "button" && n.props.children === "刷新令牌")[0].props.onClick();
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "刷新令牌")[0].props.onClick();
   await flush();
-  check("设置弹窗内点击「刷新令牌」调用 oauthRefresh (#80)", () => {
+  check("工作台内点击「刷新令牌」调用 oauthRefresh (#80)", () => {
     assert(oauthCalls.includes("refresh:oa1"), "oauthRefresh not triggered: " + JSON.stringify(oauthCalls));
   });
 
-  // 新建服务器选择 OAuth 时显示「保存并 OAuth 登录」直接完成授权（重置槽位模拟全新弹窗挂载）
-  reset(skills, "mcp");
+  // 新建工作台选择 OAuth 时底部主按钮变为「创建并开始 OAuth 授权」直接闭环
+  byClass(view.section, "MCP_addBtn")[0].props.onClick();
   view = await mount(mcpModalFace);
-  byClass(view.section, "MCP_add")[0].props.onClick();
+  findAll(view.section, (n) => n.type === "input" && n.props["data-field"] === "serverName")[0].props.onChange({ target: { value: "new-oa" } });
+  findAll(view.section, (n) => n.type === "input" && n.props["data-field"] === "url")[0].props.onChange({ target: { value: "https://new.example.com/mcp" } });
+  findAll(view.section, (n) => n.type === "button" && n.props["data-auth"] === "oauth")[0].props.onClick();
   view = await mount(mcpModalFace);
-  mcpDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  renderedDlg = renderChild(mcpDlg).tree;
-  findAll(renderedDlg, (n) => n.type === "input")[0].props.onChange({ target: { value: "new-oa" } });
-  findAll(renderedDlg, (n) => n.type === "button" && n.props.children === "HTTP")[0].props.onClick();
-  view = await mount(mcpModalFace);
-  mcpDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  renderedDlg = renderChild(mcpDlg).tree;
-  findAll(renderedDlg, (n) => n.type === "input")[1].props.onChange({ target: { value: "https://new.example.com/mcp" } });
-  findAll(renderedDlg, (n) => n.type === "button" && n.props.children === "OAuth 登录")[0].props.onClick();
-  view = await mount(mcpModalFace);
-  mcpDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  renderedDlg = renderChild(mcpDlg).tree;
-  check("添加服务器选择 OAuth 时主按钮变为「保存并 OAuth 登录」", () => {
-    const btns = findAll(renderedDlg, (n) => n.type === "button").map((n) => n.props.children);
-    assert(btns.includes("保存并 OAuth 登录") && btns.includes("仅保存"), "expected saveAndOAuth + saveOnly buttons, got " + JSON.stringify(btns));
+  check("新建工作台选择 OAuth 时底部按钮为「创建并开始 OAuth 授权」与「仅创建配置」", () => {
+    const btns = findAll(byClass(view.section, "MCP_stickyBar")[0], (n) => n.type === "button").map((n) => n.props.children);
+    assert(btns.includes("创建并开始 OAuth 授权") && btns.includes("仅创建配置"), "expected createAndOAuth + createOnly buttons, got " + JSON.stringify(btns));
   });
-  // 点「保存并 OAuth 登录」：在同一弹窗内顺序执行 saveMcp → oauthStart → oauthPoll 并闭环。
   oauthCalls.length = 0;
-  findAll(renderedDlg, (n) => n.type === "button" && n.props.children === "保存并 OAuth 登录")[0].props.onClick();
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "创建并开始 OAuth 授权")[0].props.onClick();
   await new Promise((resolve) => setTimeout(resolve, 1650));
   await flush();
   view = await mount(mcpModalFace);
-  check("点「保存并 OAuth 登录」无需关闭弹窗即可直接完成 OAuth 授权", () => {
+  check("点「创建并开始 OAuth 授权」在工作台内直接完成 save -> oauthStart -> oauthPoll", () => {
     assert(oauthCalls.includes("start:new-oa") && oauthCalls.includes("poll"), "expected inline save + oauthStart + oauthPoll, got " + JSON.stringify(oauthCalls));
   });
 
   // MCP 分组 chip 筛选 (#55)
-  const closeIfOpen = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  if (closeIfOpen !== undefined) {
-    findAll(renderChild(closeIfOpen).tree, (n) => n.type === "button" && n.props.children === "取消")[0].props.onClick();
-    view = await mount(mcpModalFace);
-  }
   const groupChip = byClass(view.section, "MCP_groupChip").find((c) => Array.isArray(c.props.children) && c.props.children[0] === "后端");
   groupChip.props.onClick();
   view = await mount(mcpModalFace);
-  check("MCP 分组 chip 筛选服务器卡片 (#55)", () => {
-    const names = byClass(view.section, "MCP_name").map((n) => n.props.children);
+  check("MCP 分组 chip 筛选左侧目录 (#55)", () => {
+    const names = byClass(view.section, "MCP_rowName").map((n) => n.props.children);
     assert(names.length === 1 && names[0] === "oa1", "expected only oa1 under group 后端, got " + JSON.stringify(names));
   });
 
-  // 工具面板作用域 tab（子代理例外放行全局禁用工具 #55）
-  findAll(byClass(view.section, "MCP_card")[0], (n) => n.type === "button" && n.props.children === "工具")[0].props.onClick();
+  // 切换到「工具权限」页签并测试子代理例外作用域保存 (#55)
+  findAll(byClass(view.section, "MCP_row")[0], (n) => n.type === "button" && n.props.className === "MCP_rowMain")[0].props.onClick();
+  view = await mount(mcpModalFace);
+  findAll(view.section, (n) => n.type === "button" && n.props["data-tab-id"] === "tools")[0].props.onClick();
+  await flush();
+  view = await mount(mcpModalFace);
   await flush();
   view = await mount(mcpModalFace);
   const subTab = byClass(view.section, "MCP_scopeTab").find((b) => b.props.children === "子代理例外");
-  check("工具面板渲染全局/工作区/会话/子代理作用域标签（#55）", () => {
+  check("工具权限页渲染全局/工作区/会话/子代理作用域标签（#55）", () => {
     assert(subTab !== undefined, "subagent scope tab missing");
   });
   subTab.props.onClick();
   view = await mount(mcpModalFace);
-  const saveToolsBtn = findAll(view.section, (n) => n.type === "button" && n.props.children === "保存禁用列表")[0];
+  const saveToolsBtn = findAll(view.section, (n) => n.type === "button" && n.props.children === "保存工具权限")[0];
   saveToolsBtn.props.onClick();
   await flush();
   check("子代理作用域保存发送 scopeKind=subagent 角色覆盖（#55）", () => {
@@ -1876,12 +1810,13 @@ const renderChild = (element) => {
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
-// ── 21. MCP 架构重构 UI 验证（manager 托管 / 插件只读 / 全局层 / on-demand / Bearer->None 清理 / OAuth 链接与取消）──
+// ── 21. 新版 MCP 主从工作台深度验证（manager / 插件只读 / 全局层 / on-demand / YAML / OAuth 步进与取消）──
 {
   const savedPayloads = [];
   const restarted = [];
   const migrated = [];
   const cancelledFlows = [];
+  const rawSaved = [];
   const v2Servers = [
     {
       serverName: "figma",
@@ -1898,9 +1833,9 @@ const renderChild = (element) => {
       headerKeys: [],
       envKeys: [],
       oauthConfig: { credentialKey: "mcp-client/figma", scope: "files:read" },
-      oauth: { mode: "native-manager", connected: true, credentialKey: "mcp-client/figma" },
-      runtimeStatus: { phase: "connected", toolCount: 5 },
-      fiberPhase: "ready",
+      oauth: { mode: "native", connected: true, credentialKey: "mcp-client/figma" },
+      runtimeStatus: { state: "connected" },
+      fiberPhase: "active",
       toolCount: 5
     },
     {
@@ -1916,8 +1851,8 @@ const renderChild = (element) => {
       toolLoading: "eager",
       headerKeys: [],
       envKeys: [],
-      runtimeStatus: { phase: "connected", toolCount: 3 },
-      fiberPhase: "ready",
+      runtimeStatus: { state: "connected" },
+      fiberPhase: "active",
       toolCount: 3
     },
     {
@@ -1934,7 +1869,7 @@ const renderChild = (element) => {
       headerKeys: ["Authorization"],
       envKeys: [],
       oauth: { mode: "legacy", connected: true, canMigrateToNative: true },
-      fiberPhase: "ready",
+      fiberPhase: "active",
       toolCount: 2
     }
   ];
@@ -1945,22 +1880,25 @@ const renderChild = (element) => {
       homePatch: { path: "C:/home/cordis.patch.yml", exists: true, ok: false, error: "YAML syntax err" },
       capabilities: {
         hasManager: true,
-        nativeOAuth: true,
-        toolLoading: true,
-        clientSupportsNativeOAuth: true,
+        managerWritable: true,
+        managerSupportsToolLoading: true,
         managerSupportsNativeOAuth: true,
-        recommendedTarget: "manager"
+        clientSupportsNativeOAuth: true,
+        defaultCreateTarget: "manager"
       },
       servers: v2Servers,
       externalServers: []
     }),
+    reloadMcp: async () => v2Face.listMcp(),
     saveMcp: async (input, previousServerName, previousEntryId, extra) => {
       savedPayloads.push({ input, previousServerName, previousEntryId, extra });
       return { server: v2Servers[2], reconciled: true };
     },
     restartMcp: async (payload) => { restarted.push(payload); return { ok: true, serverName: payload.serverName }; },
     migrateMcp: async (payload) => { migrated.push(payload); return { ok: true, server: v2Servers[0], message: "ok" }; },
-    oauthStart: async (payload) => ({
+    readRawMcp: async () => ({ text: "figma:\n  transport: streamable-http\n  url: https://mcp.figma.com/mcp\n" }),
+    writeRawMcp: async (p) => { rawSaved.push(p); return { server: v2Servers[0], reconciled: true }; },
+    oauthStart: async () => ({
       flowId: "flow-ui-cancel",
       authUrl: "https://auth.figma.com/oauth?state=xyz",
       redirectUri: "",
@@ -1986,100 +1924,105 @@ const renderChild = (element) => {
   reset(skills, "mcp");
   let view = await mount(v2Face);
 
-  check("MCP 列表渲染全局层错误横幅且不阻断 Profile 卡片", () => {
-    const notices = byClass(view.section, "SKV_noticeText").map((n) => String(n.props.children));
-    assert(notices.some((txt) => txt.includes("YAML syntax err")), "missing homePatch error notice: " + JSON.stringify(notices));
-    const names = byClass(view.section, "MCP_name").map((n) => n.props.children);
-    assert(names.includes("figma") && names.includes("builtin-git") && names.includes("home-legacy"), "expected all 3 cards: " + JSON.stringify(names));
+  const clickSidebarServer = (name) => {
+    const row = byClass(view.section, "MCP_row").find((r) => byClass(r, "MCP_rowName")[0]?.props.children === name);
+    assert(row !== undefined, "sidebar row missing: " + name);
+    byClass(row, "MCP_rowMain")[0].props.onClick();
+  };
+
+  check("全局层损坏横幅独立展示且不阻断目录列表", () => {
+    const alerts = byClass(view.section, "MCP_alert").map((a) => JSON.stringify(a));
+    assert(alerts.some((txt) => txt.includes("YAML syntax err")), "missing homePatch error alert: " + JSON.stringify(alerts));
+    const names = byClass(view.section, "MCP_rowName").map((n) => n.props.children);
+    assert(names.includes("figma") && names.includes("builtin-git") && names.includes("home-legacy"), "expected all 3 rows: " + JSON.stringify(names));
   });
 
-  check("卡片区分托管/插件注册/全局层/按需加载徽章，插件注册项只读且隐藏编辑删除", () => {
-    const cards = byClass(view.section, "MCP_card");
-    const cardByName = (name) => cards.find((c) => byClass(c, "MCP_name")[0]?.props.children === name);
-
-    const figmaCard = cardByName("figma");
-    const figmaBadges = byClass(figmaCard, "MCP_badge").map((n) => n.props.children);
-    assert(figmaBadges.includes("manager") && figmaBadges.includes("按需"), "expected manager + on-demand badges, got " + JSON.stringify(figmaBadges));
-    assert(byClass(figmaCard, "MCP_endpoint")[0]?.props.children === "https://mcp.figma.com/mcp", "endpoint preview missing");
-    const figmaRestart = findAll(figmaCard, (n) => n.type === "button" && n.props.children === "重启")[0];
-    assert(figmaRestart !== undefined, "manager card should show Restart button");
-
-    const pluginCard = cardByName("builtin-git");
-    const pluginBadges = byClass(pluginCard, "MCP_badge").map((n) => n.props.children);
-    assert(pluginBadges.includes("插件注册"), "expected plugin-registered badge, got " + JSON.stringify(pluginBadges));
-    const pluginBtns = findAll(pluginCard, (n) => n.type === "button").map((n) => n.props.children);
-    const pluginGear = findAll(pluginCard, (n) => n.type === "button" && n.props["aria-label"] === "编辑 MCP 服务器");
-    assert(pluginGear.length === 0 && !pluginBtns.includes("删除") && !pluginBtns.includes("原文"), "read-only plugin card must hide edit/raw/delete: " + JSON.stringify(pluginBtns));
-    const pluginSwitch = findAll(pluginCard, (n) => n.props?.role === "switch")[0];
-    assert(pluginSwitch?.props.disabled === true, "read-only plugin switch must be disabled");
-
-    const homeCard = cardByName("home-legacy");
-    const homeBadges = byClass(homeCard, "MCP_badge").map((n) => n.props.children);
-    assert(homeBadges.includes("全局层"), "expected home layer badge, got " + JSON.stringify(homeBadges));
+  check("默认选中 figma 展示 manager / 按需 徽章、端点、重启按钮与 YAML 配置页签", () => {
+    const hero = byClass(view.section, "MCP_hero")[0];
+    const pills = byClass(hero, "MCP_pill").map((n) => n.props.children);
+    assert(pills.includes("manager") && pills.includes("按需"), "expected manager + on-demand pills, got " + JSON.stringify(pills));
+    assert(byClass(hero, "MCP_endpoint")[0]?.props.children === "https://mcp.figma.com/mcp", "endpoint missing");
+    assert(findAll(hero, (n) => n.type === "button" && n.props.children === "重启").length === 1, "restart button missing");
+    const tabs = byClass(view.section, "MCP_subTab").map((t) => t.props["data-tab-id"]);
+    assert(JSON.stringify(tabs) === JSON.stringify(["configure", "tools", "yaml"]), "unexpected inspector sub-tabs: " + JSON.stringify(tabs));
+    assert(!JSON.stringify(view.section).includes("原文"), "must never render old 原文 wording");
   });
 
-  // 点击 manager 卡片的「重启」按钮
-  const figmaCardNow = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
-  findAll(figmaCardNow, (n) => n.type === "button" && n.props.children === "重启")[0].props.onClick();
+  // 重启 figma
+  findAll(byClass(view.section, "MCP_hero")[0], (n) => n.type === "button" && n.props.children === "重启")[0].props.onClick();
   await flush();
-  check("点击 manager 卡片「重启」调用 restartMcp", () => {
-    assert(restarted.some((r) => r.serverName === "figma"), "restartMcp not called: " + JSON.stringify(restarted));
+  check("点击详情栏「重启」调用 restartMcp", () => {
+    assert(restarted.some((r) => r.serverName === "figma"), "restartMcp not called");
   });
 
-  // 打开 on-demand 服务器工具面板：应展示按需加载说明并标出 data-expanded="true"
-  view = await mount(v2Face);
-  const figmaCard2 = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
-  findAll(figmaCard2, (n) => n.type === "button" && n.props.children === "工具")[0].props.onClick();
+  // 切到 YAML 配置页签读取并保存
+  findAll(view.section, (n) => n.type === "button" && n.props["data-tab-id"] === "yaml")[0].props.onClick();
   await flush();
   view = await mount(v2Face);
-  check("on-demand 服务器展开工具面板时显示按需加载说明横幅且卡片占满整行", () => {
-    const figmaExpanded = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
-    assert(figmaExpanded?.props["data-expanded"] === "true", "expanded card should set data-expanded=true");
-    const bannerTexts = byClass(figmaExpanded, "SKV_noticeText").map((n) => String(n.props.children));
-    assert(bannerTexts.some((h) => h.includes("load_tools") || h.includes("按需")), "expected on-demand tools banner, got " + JSON.stringify(bannerTexts));
+  await flush();
+  view = await mount(v2Face);
+  const yamlEditor = findAll(view.section, (n) => n.type === "textarea" && n.props["data-role"] === "yaml-editor")[0];
+  yamlEditor.props.onChange({ target: { value: "figma:\n  transport: streamable-http\n  url: https://mcp.figma.com/v2\n" } });
+  view = await mount(v2Face);
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "保存 YAML")[0].props.onClick();
+  await flush();
+  check("「YAML 配置」页签就地读写配置取代旧弹窗", () => {
+    assert(rawSaved.some((r) => r.serverName === "figma" && r.text.includes("/v2")), "writeRawMcp not called: " + JSON.stringify(rawSaved));
   });
 
-  // 编辑 home-legacy：切到 authMode="none" 并保存，必须显式发送 Authorization: null 与 oauth: null；且弹窗里应提供迁移按钮
-  const homeCard2 = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "home-legacy");
-  findAll(homeCard2, (n) => n.type === "button" && n.props["aria-label"] === "编辑 MCP 服务器")[0].props.onClick();
-  view = await mount(v2Face);
-  let editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  let editTree = renderChild(editDlg).tree;
-  check("旧版 client OAuth 行编辑弹窗展示迁移到托管与迁移到原生 OAuth 按钮", () => {
-    const btns = findAll(editTree, (n) => n.type === "button").map((n) => n.props.children);
-    assert(btns.some((b) => typeof b === "string" && b.includes("迁移到")), "expected migration buttons, got " + JSON.stringify(btns));
-  });
-  // 点「无」再点「保存」
-  findAll(editTree, (n) => n.type === "button" && n.props.children === "无")[0].props.onClick();
-  view = await mount(v2Face);
-  editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  editTree = renderChild(editDlg).tree;
-  findAll(editTree, (n) => n.type === "button" && n.props.children === "保存")[0].props.onClick();
+  // 切到工具权限页签：展示 on-demand 加载器说明横幅
+  findAll(view.section, (n) => n.type === "button" && n.props["data-tab-id"] === "tools")[0].props.onClick();
   await flush();
-  check("切换「无」并保存时显式清除已有 Authorization 头并携带全局层上下文", () => {
+  view = await mount(v2Face);
+  await flush();
+  view = await mount(v2Face);
+  check("on-demand 服务器「工具权限」页签展示路由加载器说明横幅", () => {
+    const alerts = byClass(view.section, "MCP_alert").map((a) => String(a.props.children ?? ""));
+    assert(alerts.some((h) => h.includes("load_tools") && h.includes("按需")), "expected on-demand tools banner, got " + JSON.stringify(alerts));
+  });
+
+  // 选中只读插件服务器 builtin-git：进入只读概览、隐藏 YAML 页签、禁用开关
+  clickSidebarServer("builtin-git");
+  view = await mount(v2Face);
+  findAll(view.section, (n) => n.type === "button" && n.props["data-tab-id"] === "configure")[0].props.onClick();
+  view = await mount(v2Face);
+  check("插件注册只读服务器展示只读概览、隐藏 YAML 页签且禁用开关", () => {
+    const tabs = byClass(view.section, "MCP_subTab").map((t) => t.props["data-tab-id"]);
+    assert(!tabs.includes("yaml"), "read-only plugin server must hide YAML tab: " + JSON.stringify(tabs));
+    assert(JSON.stringify(byClass(view.section, "MCP_workspace")[0]).includes("插件动态注册的只读服务器"), "read-only overview copy missing");
+    const heroSwitch = findAll(byClass(view.section, "MCP_hero")[0], (n) => n.props?.role === "switch")[0];
+    assert(heroSwitch?.props.disabled === true, "read-only switch must be disabled");
+  });
+
+  // 选中 home-legacy：展示一键迁移按钮，切到「无需认证」后出现吸底保存条，保存显式清除 Authorization 并携带全局层
+  clickSidebarServer("home-legacy");
+  view = await mount(v2Face);
+  check("旧版全局层 OAuth 行在配置页内直接展示「迁移到 dsh-mcp-manager」与「升级为原生 OAuth」", () => {
+    const btns = findAll(byClass(view.section, "MCP_workspace")[0], (n) => n.type === "button").map((n) => n.props.children);
+    assert(btns.includes("迁移到 dsh-mcp-manager") && btns.includes("升级为原生 OAuth"), "expected migration buttons, got " + JSON.stringify(btns));
+  });
+  findAll(view.section, (n) => n.type === "button" && n.props["data-auth"] === "none")[0].props.onClick();
+  view = await mount(v2Face);
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "保存更改")[0].props.onClick();
+  await flush();
+  check("切换「无需认证」并通过吸底栏保存时清除已有 Authorization 头且携带全局层上下文", () => {
     const p = savedPayloads[savedPayloads.length - 1];
-    assert(p !== undefined, "saveMcp was not called");
+    assert(p !== undefined, "saveMcp not called");
     assert(p.input.headers?.Authorization === null, "expected Authorization: null, got " + JSON.stringify(p.input.headers));
     assert(p.extra?.previousLayer === "home" && p.extra?.previousSource === "client", "expected layer/source extra, got " + JSON.stringify(p.extra));
   });
 
-  // 打开 figma 编辑弹窗，触发「重新认证」后应展示可点击/复制的 authUrl 与「取消授权」按钮，点取消调用 oauthCancel
-  reset(skills, "mcp");
+  // 选回 figma，触发「重新授权」展示三步进度条、可点击授权链接与「取消授权」按钮
+  clickSidebarServer("figma");
   view = await mount(v2Face);
-  const figmaCard3 = byClass(view.section, "MCP_card").find((c) => byClass(c, "MCP_name")[0]?.props.children === "figma");
-  findAll(figmaCard3, (n) => n.type === "button" && n.props["aria-label"] === "编辑 MCP 服务器")[0].props.onClick();
-  view = await mount(v2Face);
-  editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  editTree = renderChild(editDlg).tree;
-  findAll(editTree, (n) => n.type === "button" && n.props.children === "重新认证")[0].props.onClick();
+  findAll(view.section, (n) => n.type === "button" && n.props.children === "重新授权")[0].props.onClick();
   await flush();
   view = await mount(v2Face);
-  editDlg = findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "McpFormDialog")[0];
-  editTree = renderChild(editDlg).tree;
-  check("OAuth 授权进行中展示可点击授权链接、复制按钮和取消授权按钮", () => {
-    const links = findAll(editTree, (n) => n.type === "a");
+  check("OAuth 授权进行中展示三步进度条、可点击授权链接、复制按钮和取消授权按钮", () => {
+    assert(byClass(view.section, "MCP_oauthStep").length === 3, "expected 3 OAuth progress steps");
+    const links = findAll(view.section, (n) => n.type === "a");
     assert(links.some((a) => a.props.href === "https://auth.figma.com/oauth?state=xyz"), "authUrl <a> link missing");
-    const cancelBtn = findAll(editTree, (n) => n.type === "button" && n.props.children === "取消授权")[0];
+    const cancelBtn = findAll(view.section, (n) => n.type === "button" && n.props.children === "取消授权")[0];
     assert(cancelBtn !== undefined, "oauthCancel button missing");
     cancelBtn.props.onClick();
   });

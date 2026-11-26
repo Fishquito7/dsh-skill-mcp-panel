@@ -113,6 +113,7 @@ DSH 插件：把**技能**与 **MCP 服务器**的管理搬进 DSH Web 的主页
 
 ### MCP 面板
 
+- **主从双栏工作台** —— 左侧简洁目录（状态灯 + 服务器名 + 启停开关 + 搜索与分组 chip），右侧就地工作区提供 `配置` / `工具权限` / `YAML 配置` 三个独立页签（不再在列表里直接展开工具抽屉，也不再使用模态表单弹窗）；新建服务器支持**向导配置**与**粘贴标准 `mcpServers` JSON 一键导入**、结构化键值对编辑与**创建前测试连接**
 - **双源 + 双层统一管理** —— 同时支持 **DSH 0.2.2+ 官方 `@deepseek-ai/dsh-mcp-manager`**（通过 `ctx.settings` 读写 `config.servers`，并展示插件经 `mcpManager.register()` 注册的只读服务器、实时运行态、`probe()` 探测与单服**重启**）与 **Profile + `$DSH_HOME` 全局层**的 `@deepseek-ai/dsh-mcp-client` 行；支持旧版 `client` 行一键迁移到 `dsh-mcp-manager`，且在 DSH 0.2.0–0.2.3+ 间自动探测能力并优雅降级
 - **按需加载（`on-demand`）** —— 支持 DSH 0.2.3+ 的 `toolLoading: "eager" | "on-demand"` 与 `catalogDescriptionMaxLength`（默认 `eager` 不落键）
 - **密钥与模板** —— `env` / `headers` 在页面与 RPC 里脱敏，编辑时留空即保留旧值；支持 `${credential:REF}` 凭据模板（自动补齐 `inject: [credentials]`）与 `${NAME}` / `!!js`（独立 `client` 行）

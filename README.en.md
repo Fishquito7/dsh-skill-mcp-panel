@@ -116,6 +116,7 @@ The panel works exactly like the host's built-in Plugins page: a single **Skill 
 
 ### MCP panel
 
+- **Master-detail workbench** — clean left server directory (status LED, server name, search, group chips, enable switch) paired with a full in-pane right workspace with `Configure` / `Tools` / `YAML` tabs (no inline expanding drawers in the list, no cramped modal form); adding a server supports both a guided setup and one-click **Paste JSON import** (`mcpServers` / `servers` / single server), structured key-value editors, and **Test connection before creating**.
 - **Dual-source & dual-layer management** — manages both **DSH 0.2.2+ official `@deepseek-ai/dsh-mcp-manager`** (`config.servers` via `ctx.settings`, live runtime status, `probe()`, per-server **restart**, and read-only plugin-registered servers from `mcpManager.register()`) and standalone `@deepseek-ai/dsh-mcp-client` rows in **Profile + `$DSH_HOME` global `cordis.patch.yml`**. Includes one-click migration from legacy `client` rows to `dsh-mcp-manager` and automatic capability detection across DSH 0.2.0–0.2.3+.
 - **On-demand tool loading** — supports DSH 0.2.3+ `toolLoading: "eager" | "on-demand"` and `catalogDescriptionMaxLength` (default `"eager"` is omitted from config).
 - **Secrets & templates** — `env` / `headers` are redacted in UI and RPC; omitted keys preserve old values; supports `${credential:REF}` (auto-injecting `credentials`) and `${NAME}` / `!!js` (for standalone `client` rows).
