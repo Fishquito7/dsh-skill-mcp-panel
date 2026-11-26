@@ -1894,23 +1894,25 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			+ ".SKW_selectOptCheck{flex:none;color:var(--dsw-alias-state-business-primary);display:inline-flex}"
 			// 左侧技能目录（精简 3 行头部，呼吸感优先）
 			+ ".SKW_sidebar{flex:none;width:320px;min-width:272px;max-width:356px;display:flex;flex-direction:column;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-layer-2);border-right:1px solid var(--dsw-alias-border-l2)}"
-			+ ".SKW_sideTop{flex:none;display:flex;align-items:center;gap:6px;padding:14px 12px 10px}"
+			+ ".SKW_sideTop{flex:none;display:flex;align-items:center;gap:6px;padding:12px 12px 8px}"
+			+ ".SKW_sideActions{flex:none;display:flex;align-items:center;gap:6px;padding:0 12px 8px}"
 			+ ".SKW_wsWrap{position:relative;flex:1;min-width:0}"
-			+ ".SKW_wsBtn{box-sizing:border-box;width:100%;height:34px;padding:0 8px 0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:500;display:flex;align-items:center;gap:5px;cursor:pointer;text-align:left;transition:border-color .16s ease,background-color .16s ease}"
+			+ ".SKW_wsBtn{box-sizing:border-box;width:100%;height:34px;padding:0 10px 0 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;transition:border-color .16s ease,background-color .16s ease}"
 			+ ".SKW_wsBtn:hover{border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-interactive-bg-hover)}"
 			+ ".SKW_wsBtnLabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
 			+ ".SKW_wsBtnCount{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}"
 			+ ".SKW_wsBtnChev{flex:none;color:var(--dsw-alias-label-tertiary);display:inline-flex}"
-			+ ".SKW_primaryBtn{font:inherit;font-size:12.5px;font-weight:500;line-height:18px;height:34px;padding:0 10px;border:0;border-radius:9px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-on-primary,#fff);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;flex:none;transition:opacity .16s ease,transform .1s ease}"
+			+ ".SKW_primaryBtn{font:inherit;font-size:12.5px;font-weight:500;line-height:18px;height:32px;padding:0 12px;border:0;border-radius:8px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-on-primary,#fff);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex:none;transition:opacity .16s ease,transform .1s ease}"
+			+ ".SKW_sideActions .SKW_primaryBtn,.SKW_sideActions .SKW_topBtn{flex:1;min-width:0}"
 			+ ".SKW_primaryBtn:hover:not(:disabled){opacity:.92}"
 			+ ".SKW_primaryBtn:active:not(:disabled){transform:scale(.97)}"
 			+ ".SKW_primaryBtn:disabled{opacity:.48;cursor:default}"
-			+ ".SKW_topBtn{font:inherit;font-size:12.5px;font-weight:500;line-height:18px;height:34px;padding:0 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;flex:none;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
+			+ ".SKW_topBtn{font:inherit;font-size:12.5px;font-weight:500;line-height:18px;height:32px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex:none;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
 			+ ".SKW_topBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}"
 			+ ".SKW_topBtn[data-active=true]{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,var(--dsw-alias-bg-layer-1))}"
 			+ ".SKW_topBtn:disabled{opacity:.48;cursor:default}"
 			+ ".SKW_popWrap{position:relative;flex:none}"
-			+ ".SKW_iconBtn{position:relative;flex:none;width:34px;height:34px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
+			+ ".SKW_iconBtn{position:relative;flex:none;width:32px;height:32px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color .16s ease,color .16s ease,border-color .16s ease}"
 			+ ".SKW_iconBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l1)}"
 			+ ".SKW_iconBtn[data-active=true]{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,var(--dsw-alias-bg-layer-1))}"
 			+ ".SKW_iconBtn:disabled{opacity:.48;cursor:default}"
@@ -2079,6 +2081,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 		const sw = {
 			sidebar: "SKW_sidebar",
 			sideTop: "SKW_sideTop",
+			sideActions: "SKW_sideActions",
 			wsWrap: "SKW_wsWrap",
 			wsBtn: "SKW_wsBtn",
 			wsBtnLabel: "SKW_wsBtnLabel",
@@ -3270,51 +3273,56 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			const sidebarNode = (0, react_jsx_runtime.jsxs)("aside", {
 				className: sw.sidebar,
 				children: [
-					// 第 1 行：工作区切换 + 添加 + 批量操作 + 筛选与操作浮层按钮
-					(0, react_jsx_runtime.jsxs)("div", {
+					// 第 1 行：通栏工作区切换
+					(0, react_jsx_runtime.jsx)("div", {
 						className: sw.sideTop,
+						children: (0, react_jsx_runtime.jsxs)("div", {
+							className: sw.wsWrap,
+							children: [
+								(0, react_jsx_runtime.jsxs)("button", {
+									type: "button",
+									className: sw.wsBtn,
+									"aria-haspopup": "menu",
+									"aria-expanded": wsMenuOpen,
+									title: labelOf(scopeFilter),
+									onClick: () => { setWsMenuOpen((v) => !v); setToolsMenuOpen(false); },
+									children: [
+										(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnLabel, children: labelOf(scopeFilter) }),
+										(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnCount, children: String(scoped.length) }),
+										(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnChev, children: skwSvg(14, SKW_ICONS.chevDown) })
+									]
+								}),
+								wsMenuOpen ? (0, react_jsx_runtime.jsx)("div", { className: c.scopeMenuOverlay, "aria-hidden": "true", onClick: () => setWsMenuOpen(false) }) : null,
+								wsMenuOpen ? (0, react_jsx_runtime.jsx)("div", {
+									className: c.scopeMenu,
+									role: "menu",
+									"aria-label": t("railWorkspaces"),
+									children: workspaceEntries.map((entry) => {
+										const isCur = normalizeScopeKey(entry.key) === scopeNorm;
+										return (0, react_jsx_runtime.jsxs)("button", {
+											type: "button",
+											role: "menuitemradio",
+											"aria-checked": isCur,
+											className: c.scopeMenuItem,
+											"data-active": isCur ? "true" : void 0,
+											title: entry.sub ?? entry.label,
+											onClick: () => { setScopeFilter(entry.key); setWsMenuOpen(false); },
+											children: [
+												(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemLabel, children: entry.label }),
+												(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCount, children: String(entry.count) }),
+												isCur ? (0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCheck, children: hostIcon(primitiveIcon("IconCheckOutlineRegular"), 14, ICON_PATHS.check) }) : null
+											]
+										}, entry.key);
+									})
+								}) : null
+							]
+						})
+					}),
+
+					// 第 2 行：添加 + 批量操作 + 筛选与操作浮层按钮
+					(0, react_jsx_runtime.jsxs)("div", {
+						className: sw.sideActions,
 						children: [
-							(0, react_jsx_runtime.jsxs)("div", {
-								className: sw.wsWrap,
-								children: [
-									(0, react_jsx_runtime.jsxs)("button", {
-										type: "button",
-										className: sw.wsBtn,
-										"aria-haspopup": "menu",
-										"aria-expanded": wsMenuOpen,
-										title: labelOf(scopeFilter),
-										onClick: () => { setWsMenuOpen((v) => !v); setToolsMenuOpen(false); },
-										children: [
-											(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnLabel, children: labelOf(scopeFilter) }),
-											(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnCount, children: String(scoped.length) }),
-											(0, react_jsx_runtime.jsx)("span", { className: sw.wsBtnChev, children: skwSvg(14, SKW_ICONS.chevDown) })
-										]
-									}),
-									wsMenuOpen ? (0, react_jsx_runtime.jsx)("div", { className: c.scopeMenuOverlay, "aria-hidden": "true", onClick: () => setWsMenuOpen(false) }) : null,
-									wsMenuOpen ? (0, react_jsx_runtime.jsx)("div", {
-										className: c.scopeMenu,
-										role: "menu",
-										"aria-label": t("railWorkspaces"),
-										children: workspaceEntries.map((entry) => {
-											const isCur = normalizeScopeKey(entry.key) === scopeNorm;
-											return (0, react_jsx_runtime.jsxs)("button", {
-												type: "button",
-												role: "menuitemradio",
-												"aria-checked": isCur,
-												className: c.scopeMenuItem,
-												"data-active": isCur ? "true" : void 0,
-												title: entry.sub ?? entry.label,
-												onClick: () => { setScopeFilter(entry.key); setWsMenuOpen(false); },
-												children: [
-													(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemLabel, children: entry.label }),
-													(0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCount, children: String(entry.count) }),
-													isCur ? (0, react_jsx_runtime.jsx)("span", { className: c.scopeMenuItemCheck, children: hostIcon(primitiveIcon("IconCheckOutlineRegular"), 14, ICON_PATHS.check) }) : null
-												]
-											}, entry.key);
-										})
-									}) : null
-								]
-							}),
 							(0, react_jsx_runtime.jsxs)("button", {
 								type: "button",
 								className: sw.primaryBtn,
