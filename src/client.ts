@@ -652,8 +652,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			badgePlugin: "插件",
 			badgeBuiltin: "内置",
 			badgeLocal: "本地技能",
-			badgeModelInvocable: "模型可调用",
-			badgeUserInvocable: "斜杠可调用",
 			moveOrCopy: "移动 / 复制",
 			readOnlySkillTag: "只读",
 			noDescription: "此技能未提供简介。",
@@ -685,7 +683,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			popManageGroups: "管理分组…",
 			sourceFilesystem: "本地文件",
 			sourceNested: "子目录技能",
-			filterPluginHiddenChip: "已隐藏插件技能",
 			filterSourceChip: "来源: {source}",
 			groupOtherScopesHint: "该分组在以下工作区包含技能：{list}",
 			groupSwitchToScope: "切换到 {ws}",
@@ -836,8 +833,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			badgePlugin: "Plugin",
 			badgeBuiltin: "Built-in",
 			badgeLocal: "Local",
-			badgeModelInvocable: "Model invocable",
-			badgeUserInvocable: "Slash command",
 			moveOrCopy: "Move / Copy",
 			readOnlySkillTag: "Read-only",
 			noDescription: "No description provided.",
@@ -869,7 +864,6 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			popManageGroups: "Manage groups…",
 			sourceFilesystem: "Local files",
 			sourceNested: "Nested skills",
-			filterPluginHiddenChip: "Plugin skills hidden",
 			filterSourceChip: "Source: {source}",
 			groupOtherScopesHint: "This group has skills in other workspaces: {list}",
 			groupSwitchToScope: "Switch to {ws}",
@@ -2624,7 +2618,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 			const filtered = sourceFiltered.filter((s) => skillMatchesQuery(s, normalizedQuery));
 			const querying = normalizedQuery !== "";
 			const treeRoot = buildSkillTree(filtered);
-			const hasExtraFilter = !showPluginSkills || providerFilter !== "all" || batchMode;
+			const hasExtraFilter = providerFilter !== "all" || batchMode;
 
 			// 切换工作区时重置来源筛选与批量选择（若所选分组仍在则保留，方便跨工作区跳转查看）
 			react.useEffect(() => {
@@ -3522,25 +3516,16 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 						]
 					}),
 
-					// 仅当存在激活的额外筛选条件时显示可一键关闭的胶囊提示
-					!showPluginSkills || providerFilter !== "all" ? (0, react_jsx_runtime.jsxs)("div", {
+					// 仅当存在按来源筛选条件时显示可一键关闭的胶囊提示
+					providerFilter !== "all" ? (0, react_jsx_runtime.jsx)("div", {
 						className: sw.activeFilters,
-						children: [
-							!showPluginSkills ? (0, react_jsx_runtime.jsxs)("span", {
-								className: sw.activeFilterPill,
-								children: [
-									t("filterPluginHiddenChip"),
-									(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.activeFilterX, "aria-label": t("pluginSkillsToggle"), onClick: () => toggleShowPluginSkills(true), children: "×" })
-								]
-							}) : null,
-							providerFilter !== "all" ? (0, react_jsx_runtime.jsxs)("span", {
-								className: sw.activeFilterPill,
-								children: [
-									t("filterSourceChip").replace("{source}", providerLabelOf(providerFilter)),
-									(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.activeFilterX, "aria-label": t("clearSearch"), onClick: () => setProviderFilter("all"), children: "×" })
-								]
-							}) : null
-						]
+						children: (0, react_jsx_runtime.jsxs)("span", {
+							className: sw.activeFilterPill,
+							children: [
+								t("filterSourceChip").replace("{source}", providerLabelOf(providerFilter)),
+								(0, react_jsx_runtime.jsx)("button", { type: "button", className: sw.activeFilterX, "aria-label": t("clearSearch"), onClick: () => setProviderFilter("all"), children: "×" })
+							]
+						})
 					}) : null,
 
 					// 仅当选中自定义分组时出现一行精简的分组管理操作
@@ -3889,9 +3874,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 													children: [
 														(0, react_jsx_runtime.jsx)("span", { className: sw.pill, "data-tone": "accent", children: labelOf(scopeOf(skill)) }),
 														(0, react_jsx_runtime.jsx)("span", { className: sw.pill, children: sourceBadge }),
-														skill.rel ? (0, react_jsx_runtime.jsx)("span", { className: sw.pill, "data-tone": "muted", children: skill.rel }) : null,
-														skill.modelInvocable === true ? (0, react_jsx_runtime.jsx)("span", { className: sw.pill, "data-tone": "ok", children: t("badgeModelInvocable") }) : null,
-														skill.userInvocable === true ? (0, react_jsx_runtime.jsx)("span", { className: sw.pill, children: t("badgeUserInvocable") }) : null
+														skill.rel ? (0, react_jsx_runtime.jsx)("span", { className: sw.pill, "data-tone": "muted", children: skill.rel }) : null
 													]
 												})
 											]
