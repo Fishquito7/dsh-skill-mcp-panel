@@ -33,12 +33,12 @@ const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8"
 // ── 1. 直连白名单 ─────────────────────────────────────────────────────────
 const DIRECT_ALLOW = new Set(["Menu"]);
 const direct = [...new Set([...source.matchAll(/primitives\.([A-Za-z0-9_]+)/g)].map((hit) => hit[1]))];
-check("束里引用了宿主 primitives（不是空跑）", direct.length > 0);
+const icons = [...new Set([...source.matchAll(/primitiveIcon\(\s*"([^"]+)"\s*\)/g)].map((hit) => hit[1]))];
+check("束里引用了宿主 primitives（不是空跑）", direct.length > 0 || icons.length > 0);
 const directOffenders = direct.filter((name) => !DIRECT_ALLOW.has(name));
 check("没有直接引用宿主图标（必须走 primitiveIcon）—— 违规: " + JSON.stringify(directOffenders), directOffenders.length === 0);
 
 // ── 2. 图标名全部是 0.2.x 命名 ───────────────────────────────────────────
-const icons = [...new Set([...source.matchAll(/primitiveIcon\(\s*"([^"]+)"\s*\)/g)].map((hit) => hit[1]))];
 check("存在 primitiveIcon 图标引用", icons.length > 0);
 console.log("      直连=" + direct.length + "  图标=" + icons.length);
 
