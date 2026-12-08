@@ -108,11 +108,10 @@ The panel works exactly like the host's built-in Plugins page: a single **Skill 
 
 ### Skills panel
 
-- **List and cards** — search by name and expand a card for the full content; split by workspace (global / each workspace) and filter by group or by origin
-- **Enable, disable, delete** — the switch is hot (it renames `SKILL.md` on disk) and delete is undoable; skills shipped by plugins can be hidden with one checkbox
-- **Add** — use "+" or drop files, archives or skill folders straight onto the page: `.md`, `.zip` and whole folders all work, and a folder holding several skills imports in one go; invalid items and same-name items **within the target scope** are skipped with a reason
-- **Migrate** — copy or move skills in bulk to several workspaces; one failure never aborts the rest
-- **Groups** — create, rename and delete groups and batch-check members; groups live only in the plugin's own display config, skill directories are never touched
+- **Master-detail reader workbench** — left sidebar with a full-width workspace switcher, `[+ Add]` `[Select]` `[Groups]` `[Filter]` action bar, name/description search, and clean group chips; right pane reads rendered `SKILL.md` with raw Markdown toggle, one-click copy, and collapsible frontmatter.
+- **Redesigned group management workspace** — dedicated right-pane list view showing cross-workspace group members without pill clutter; create empty groups with Enter, rename inline without touching other workspaces, remove members directly, and add unassigned visible skills from the current workspace in one click.
+- **Filtering & batch actions** — the Filter & Actions popover keeps the persisted plugin-skills toggle, friendly source filters (Local files / Nested skills / Plugin-provided), bulk toggle, and Open folder tidy; batch select handles multi-skill migration, toggling, and grouping, while delete stays undoable.
+- **Import studio** — click Add or drag `.md`, `.zip`, or skill folders anywhere onto the page for hot-reloading import with custom dark/light themed dropdowns.
 
 ### MCP panel
 
@@ -125,7 +124,7 @@ The panel works exactly like the host's built-in Plugins page: a single **Skill 
 
 ### DSH version compatibility
 
-Only **DSH `0.2.x`** is supported (peer declaration `>=0.2.0-rc.1 <0.3.0-0`). DSH checks that declaration at install time and again at profile startup, refusing to load and printing the exact-version exemption when it does not match — no silent breakage. The upper bound is `<0.3.0-0` because the check runs with `includePrerelease`, so `<0.3.0` would let `0.3.0-rc.1` through.
+Only **DSH `0.2.x`** is supported (`^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0`, matching `0.2.0-rc`, `0.2.1-*`, `0.2.2-*`, `0.2.3-alpha/rc`, and stable `0.2.x` releases under both strict pnpm semver and DSH's `includePrerelease` check; `@deepseek-ai/cordis` is widened to `^4.0.1 || ^4.2.0-0`). DSH checks this declaration at install time and startup, refusing to load on mismatch rather than breaking silently.
 
 If you really need it on an older host, grant the exemption the host prints:
 
@@ -256,6 +255,11 @@ dsh plugin --profile web remove dsh-skill-mcp-panel
 
 Only version notes that **change how you use the plugin**; see [Releases](https://github.com/Fishquito7/dsh-skill-mcp-panel/releases) for the full history.
 
+- **v2.4.0** — **Full MCP & Skills Master-Detail Rebuild + Official `dsh-mcp-manager` Hosting + DSH `0.2.3` Prerelease Compatibility** (thanks to [@soul-cat](https://github.com/soul-cat) for PR [#100](https://github.com/Fishquito7/dsh-skill-mcp-panel/pull/100)):
+  - **Unified Official MCP Hosting & Backend Overhaul (#106 / #104 / #102 / #105 / #84)**: full support for DSH 0.2.2+ `@deepseek-ai/dsh-mcp-manager` (`config.servers` via `ctx.settings`, live status, `probe()`, per-server hot restart, and read-only plugin-registered servers); new MCP servers default to official manager hosting, with an automatic top-level **Migrate all to official manager** banner whenever legacy `cordis.patch.yml` client entries remain; adds DSH 0.2.3 `on-demand` `toolLoading` + `catalogDescriptionMaxLength`, native OAuth (with one-click migration from legacy OAuth, 3-step progress, and cancel), `on-demand` `load_tools` filter enforcement, and `$DSH_HOME/cordis.patch.yml` home-layer visibility and management.
+  - **MCP Frontend Master-Detail Workbench**: clean left directory paired with right-pane `Configure` / `Tools` / `YAML` tabs, plus a Creation Studio with one-click `mcpServers` JSON import, structured KV editors, and pre-create connection probing.
+  - **Skills Master-Detail Reader & Redesigned Group Management**: full-width workspace picker on Row 1, `[+ Add]` `[Select]` `[Groups]` `[Filter]` on Row 2, rendered `SKILL.md` + raw Markdown reader, custom themed dropdowns replacing native `<select>`, cross-workspace group visibility, and a clean list-row right-pane Group Management workspace (empty group creation, safe inline rename, and one-click current-workspace member addition).
+  - **DSH `0.2.3-alpha` / `0.2.3-rc` Peer Dependency Fix (#107)**: widened `@deepseek-ai/dsh`, `@deepseek-ai/dsh-typert-protocol` (`^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0`), and `@deepseek-ai/cordis` (`^4.0.1 || ^4.2.0-0`) so strict pnpm semver resolution matches `0.2.3-alpha` and `4.2.0-alpha` cleanly without pinning an incompatible protocol package.
 - **v2.3.16** — **Self-healing updates + MCP groups/scoped filtering, proactive OAuth refresh, skill drag/batch groups, plugin read-only guards & credential fixes**:
   - **Self-updating & top-right update button (#96)**: replaced passive update banners with a dedicated top-right update button in the panel header (`skillsViewer/applyUpdate`); unified updater (`updater.ts`) preserves npm semver channels (`^`/`~`/exact), auto-detects DSH 0.2.2+ Desktop bundled CLI (supporting `desktop` profile plus `--channel`/`--force`/`-y`), recovers from direct-`add` errors via `remove` + `add` while keeping `dsh.profile.bundles` mounted (falling back to GitHub Release `.tgz` on npm `minimum-release-age`), and falls back to npm registry metadata when the GitHub API is rate-limited.
   - **MCP server groups & layered tool visibility (#55 / #91 / #92 / #99 phase 1)**: added MCP server groups (`mcp-groups.json`, leaving `cordis.patch.yml` untouched), per-profile `tool-filter.json` persistence with one-time legacy migration, 4-layer visibility overrides (`global` / `workspace` / in-memory `session` / `subagent`), inline tool descriptions and model-visible counts.

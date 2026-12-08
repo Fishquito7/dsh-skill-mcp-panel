@@ -131,7 +131,8 @@ const requireStub = (specifier) => {
       IconSettingsOutlineRegular: icon,
       IconTrashOutlineRegular: icon,
       IconCopyOutlineRegular: icon,
-      IconProjectAddOutlineRegular: icon
+      IconProjectAddOutlineRegular: icon,
+      IconCheckOutlineRegular: icon
     };
   }
   throw new Error("unexpected require: " + specifier);
@@ -312,6 +313,14 @@ const walk = (node, visit) => {
 const findAll = (node, predicate) => { const out = []; walk(node, (n) => { if (predicate(n)) out.push(n); }); return out; };
 const byClass = (node, className) => findAll(node, (n) => typeof n.props.className === "string" && n.props.className.split(" ").includes(className));
 
+const textOf = (node) => {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (typeof node === "object" && node.props !== undefined) return textOf(node.props.children);
+  return "";
+};
+
 let failures = 0;
 const check = (label, fn) => {
   try { fn(); console.log("PASS  " + label); }
@@ -319,384 +328,367 @@ const check = (label, fn) => {
 };
 const assert = (cond, message) => { if (!cond) throw new Error(message); };
 
-// ── 1. 技能页签：三栏骨架 ─────────────────────────────────────────────────
+// ── 1. 技能页签：主从双栏阅读工作台骨架 ────────────────────────────────────
 {
   reset();
-  const view = await mount();
+  let view = await mount();
   check("page carries data-tab for the shell styles", () => {
     assert(view.page.props["data-tab"] === "skills", "expected data-tab=skills, got " + view.page.props["data-tab"]);
   });
-  check("skills section keeps the SKV_section root and the three columns", () => {
+  check("skills section renders master-detail workbench (sidebar + workspace)", () => {
     assert(view.section.props.className === "SKV_section", "root class changed: " + view.section.props.className);
-    assert(byClass(view.section, "SKV_rail").length === 1, "rail missing");
-    assert(byClass(view.section, "SKV_pane").length === 1, "pane missing");
-    assert(byClass(view.section, "SKV_mainCol").length === 1, "main column missing");
-    assert(byClass(view.section, "SKV_mainScroll").length === 1, "scroll container missing");
-    assert(byClass(view.section, "SKV_railBar").length === 1, "glow bar missing");
+    assert(byClass(view.section, "SKW_sidebar").length === 1, "SKW_sidebar missing");
+    assert(byClass(view.section, "SKW_workspace").length === 1, "SKW_workspace missing");
+    assert(byClass(view.section, "SKW_sideTop").length === 1, "workspace picker row missing");
+    assert(byClass(view.section, "SKW_sideActions").length === 1, "actions row missing");
   });
-  check("rail lists 全局 + every workspace (overflow is carried by scrolling)", () => {
-    const items = byClass(view.section, "SKV_railItem");
-    const labels = items.map((n) => n.props.children[0].props.children);
+  check("Row 1 owns the full-width workspace picker and opens all workspaces", () => {
+    const wsBtn = byClass(view.section, "SKW_wsBtn")[0];
+    assert(wsBtn !== undefined, "workspace picker button missing");
+    assert(textOf(byClass(wsBtn, "SKW_wsBtnLabel")[0]) === "全局", "initial workspace must be 全局");
+    wsBtn.props.onClick();
+    view = paint(rpc);
+    const items = byClass(view.section, "SKV_scopeMenuItem");
+    const labels = items.map((n) => textOf(byClass(n, "SKV_scopeMenuItemLabel")[0]));
     assert(labels[0] === "全局", "global must be first: " + JSON.stringify(labels));
-    assert(labels.includes("one"), "workspace with skills missing: " + JSON.stringify(labels));
-    assert(labels.includes("two"), "a workspace with 0 skills must still be reachable: " + JSON.stringify(labels));
-    const counts = items.map((n) => n.props.children[1].props.children);
-    assert(counts[0] === "4", "global count should be 4, got " + counts[0]);
-    assert(counts[labels.indexOf("two")] === "0", "empty workspace must show 0: " + JSON.stringify(counts));
+    assert(labels.includes("one") && labels.includes("two"), "all workspaces must be reachable: " + JSON.stringify(labels));
+    byClass(view.section, "SKV_scopeMenuOverlay")[0].props.onClick();
+    view = paint(rpc);
+    assert(byClass(view.section, "SKV_scopeMenu").length === 0, "click-away overlay must close workspace menu");
   });
-  check("no rail footer menu — the list itself scrolls", () => {
-    // 只认「挂在 SKV_railFoot 上的菜单」：迁移目标菜单里出现同一个工作区是正常的。
-    const menus = findAll(view.section, (n) => n.type === MenuStub);
-    const railMenu = menus.find((menu) => menu.props?.anchor?.props?.className === "SKV_railFoot");
-    assert(railMenu === undefined, "the other-workspaces menu came back");
-    assert(byClass(view.section, "SKV_railFoot").length === 0, "rail footer button came back");
-    const cssText = styleTags.map((tag) => tag.textContent).join("");
-    assert(/\.SKV_railList\{[^}]*overflow-y:auto/.test(cssText), "rail list must scroll");
-    assert(/\.SKV_paneList\{[^}]*overflow-y:auto/.test(cssText), "pane list must scroll");
+  check("Row 2 exposes + 添加, 批量, 分组, and 筛选与操作 popover trigger", () => {
+    const row2 = byClass(view.section, "SKW_sideActions")[0];
+    const btns = findAll(row2, (n) => n.type === "button");
+    const labels = btns.map((n) => n.props["aria-label"] || textOf(n));
+    assert(labels.some((l) => l.includes("添加")), "Add button missing: " + JSON.stringify(labels));
+    assert(labels.some((l) => l.includes("批量")), "Batch button missing: " + JSON.stringify(labels));
+    assert(labels.some((l) => l.includes("分组")), "Groups button missing: " + JSON.stringify(labels));
+    assert(labels.some((l) => l.includes("筛选与操作")), "Filter popover button missing: " + JSON.stringify(labels));
   });
-  check("pane renders 全部 / groups / 未分组 with counts", () => {
-    const rows = byClass(view.section, "SKV_paneItem");
-    const labels = rows.map((n) => n.props.children[0].props.children);
-    assert(labels[0] === "全部", "first pane row must be 全部: " + JSON.stringify(labels));
-    assert(labels.includes("办公"), "group row missing: " + JSON.stringify(labels));
-    assert(labels.includes("未分组"), "ungrouped row missing: " + JSON.stringify(labels));
-    assert(byClass(view.section, "SKV_paneMode").length === 2, "group/source switch missing");
-    assert(byClass(view.section, "SKV_paneNew").length === 1, "inline new-group button missing");
+  check("group chip bar shows 全部, all groups (including cross-workspace), 未分组, and no stray + button", () => {
+    const bar = byClass(view.section, "SKW_sideChips")[0];
+    const chips = byClass(bar, "SKW_chip");
+    const texts = chips.map(textOf);
+    assert(texts[0].startsWith("全部"), "first chip must be 全部: " + JSON.stringify(texts));
+    assert(texts.some((t) => t.startsWith("办公")), "in-scope group missing: " + JSON.stringify(texts));
+    assert(texts.some((t) => t.startsWith("组件")), "cross-workspace group must stay visible: " + JSON.stringify(texts));
+    assert(texts.some((t) => t.startsWith("未分组")), "ungrouped chip missing: " + JSON.stringify(texts));
+    assert(!texts.some((t) => t.trim() === "+"), "stray + chip must not appear: " + JSON.stringify(texts));
   });
-  check("toolbar exposes the square buttons with aria-label tooltips", () => {
-    const buttons = byClass(view.section, "SKV_toolButton");
-    const labels = buttons.map((n) => n.props["aria-label"]);
-    assert(buttons.length === 5, "expected 5 toolbar buttons, got " + buttons.length);
-    for (const wanted of ["打开目录", "批量迁移", "新建分组", "添加技能", "切换到简洁模式"]) {
-      assert(labels.includes(wanted), "toolbar button missing: " + wanted + " in " + JSON.stringify(labels));
-    }
-  });
-  check("card row is [checkbox][icon][name+desc][traffic + delete]", () => {
-    const cards = byClass(view.section, "SKV_card");
-    assert(cards.length === 4, "expected 4 cards, got " + cards.length);
-    const row = byClass(cards[0], "SKV_cardRow")[0];
-    assert(row !== undefined, "card row missing");
-    const order = row.props.children.map((child) => child.props.className);
-    assert(order[0] === "SKV_check", "first cell must be the checkbox: " + order[0]);
-    assert(order[1] === "SKV_rowIcon", "second cell must be the icon: " + order[1]);
-    assert(order[2] === "SKV_rowText", "third cell must be name+description: " + order[2]);
-    assert(order[3] === "SKV_rowControls", "fourth cell must be controls: " + order[3]);
-    const text = byClass(cards[0], "SKV_rowText")[0];
-    assert(text.props.children.length === 2, "name + description expected inside the text cell");
-  });
-  check("traffic-light switch replaces the round switch on skill cards", () => {
-    const traffic = byClass(view.section, "SKV_traffic");
-    assert(traffic.length > 0, "traffic switch missing");
-    const dots = traffic[0].props.children.map((child) => child.props.className);
-    assert(dots[0].includes("SKV_trafficRed") && dots[1].includes("SKV_trafficGreen"), "red/green dots missing: " + JSON.stringify(dots));
-    assert(byClass(view.section, "SKV_switch").length === 0, "old round switch still rendered on the skills page");
-    assert(byClass(view.section, "SKV_rowDelete").length === 3, "bundled skills must not offer delete; got " + byClass(view.section, "SKV_rowDelete").length);
-  });
-  check("disabled skill name is greyed out", () => {
-    const beta = byClass(view.section, "SKV_card").find((card) => card.props["data-skill-name"] === "beta");
-    const name = byClass(beta, "SKV_rowName")[0];
-    assert(name.props["data-disabled"] === "true", "beta is disabled and its name should be dimmed");
-    const traffic = byClass(beta, "SKV_traffic")[0];
-    assert(traffic.props["data-on"] === "false", "traffic switch must show the red light for a disabled skill");
+  check("skill rows render enabled LED/switch, disabled state, and omit removed invocation badges in detail view", () => {
+    const rows = byClass(view.section, "SKW_row");
+    assert(rows.length === 4, "expected 4 global skill rows, got " + rows.length);
+    const beta = rows.find((r) => r.props["data-skill-name"] === "beta");
+    assert(beta !== undefined && beta.props["data-disabled"] === "true", "disabled skill must carry data-disabled=true");
+    const heroText = textOf(byClass(view.section, "SKW_hero")[0]);
+    assert(!heroText.includes("斜杠可调用") && !heroText.includes("模型可调用"), "invocation badges must stay removed: " + heroText);
   });
 }
 
-// ── 2. 来源模式（#42）──────────────────────────────────────────────────────
+// ── 2. 筛选与操作浮层：来源筛选 + 插件技能开关记忆（#42 / #59）─────────────
 {
   reset();
-  const base = await mount();
-  byClass(base.section, "SKV_paneMode")[1].props.onClick();
-  const source = await mount();
-  const rows = byClass(source.section, "SKV_paneItem");
-  const labels = rows.map((n) => n.props.children[0].props.children);
-  check("source mode lists 插件自带 + provider names with counts", () => {
-    assert(labels.includes("插件自带"), "plugin-provided source row missing: " + JSON.stringify(labels));
-    assert(labels.includes("filesystem") && labels.includes("nested"), "provider rows missing: " + JSON.stringify(labels));
+  let view = await mount();
+  const openToolsPop = () => {
+    const btn = findAll(view.section, (n) => n.type === "button" && n.props["aria-label"] === "筛选与操作")[0];
+    assert(btn !== undefined, "filter popover trigger missing");
+    btn.props.onClick();
+    view = paint(rpc);
+  };
+  openToolsPop();
+  const pop = byClass(view.section, "SKW_popMenu")[0];
+  check("筛选与操作浮层列出插件技能开关与友好来源筛选标签", () => {
+    assert(pop !== undefined, "popover menu did not open");
+    const txt = textOf(pop);
+    assert(txt.includes("显示插件技能"), "plugin skills switch missing");
+    assert(txt.includes("本地文件") && txt.includes("子目录技能") && txt.includes("插件自带"), "friendly source labels missing: " + txt);
   });
-  const fsRow = rows.find((n) => n.props.children[0].props.children === "filesystem");
-  fsRow.props.onClick();
-  const filtered = await mount();
-  const names = byClass(filtered.section, "SKV_card").map((c) => c.props["data-skill-name"]);
-  check("selecting a source filters the list", () => {
-    assert(names.length === 2 && names.includes("alpha") && names.includes("omega"), "expected the two filesystem skills, got " + JSON.stringify(names));
+  const fsChip = byClass(pop, "SKW_chip").find((c) => textOf(c).startsWith("本地文件"));
+  fsChip.props.onClick();
+  view = paint(rpc);
+  check("按来源筛选过滤目录并显示可一键关闭的来源胶囊", () => {
+    const names = byClass(view.section, "SKW_row").map((r) => r.props["data-skill-name"]);
+    assert(names.length === 2 && names.includes("alpha") && names.includes("omega"), "expected alpha+omega, got " + JSON.stringify(names));
+    const pills = byClass(view.section, "SKW_activeFilterPill").map(textOf);
+    assert(pills.some((p) => p.includes("本地文件")), "active source filter pill missing: " + JSON.stringify(pills));
   });
-  byClass(filtered.section, "SKV_paneMode")[0].props.onClick();
-  const back = await mount();
-  check("switching back to groups restores the group filter", () => {
-    assert(byClass(back.section, "SKV_card").length === 4, "expected the full list again");
+  byClass(view.section, "SKW_activeFilterX")[0].props.onClick();
+  view = paint(rpc);
+  check("关闭来源筛选胶囊恢复全部技能", () => {
+    assert(byClass(view.section, "SKW_row").length === 4, "expected all 4 skills back");
+  });
+
+  // 隐藏插件技能：写入 localStorage、不在外部显示「已隐藏插件技能」胶囊，重挂载仍记住（#59）
+  const pluginSwitch = findAll(byClass(view.section, "SKW_popMenu")[0], (n) => n.type === "button" && n.props.role === "switch")[0];
+  pluginSwitch.props.onClick();
+  view = paint(rpc);
+  check("关闭显示插件技能立即隐藏插件技能且不在外部展示「已隐藏插件技能」胶囊（#59）", () => {
+    assert(store.get("dsh-skill-mcp-panel:show-plugin-skills") === "off", "preference not persisted");
+    const names = byClass(view.section, "SKW_row").map((r) => r.props["data-skill-name"]);
+    assert(!names.includes("gamma"), "plugin skill gamma should be hidden: " + JSON.stringify(names));
+    assert(byClass(view.section, "SKW_activeFilterPill").length === 0, "must not show external hidden-plugin pill");
+    assert(byClass(view.section, "SKW_filterDot").length === 0, "hiding plugin skills must not light up filter dot");
+  });
+  slots.clear();
+  refs.clear();
+  effectRuns.clear();
+  view = await mount();
+  check("重新打开面板后仍记住隐藏插件技能偏好（#59）", () => {
+    const names = byClass(view.section, "SKW_row").map((r) => r.props["data-skill-name"]);
+    assert(!names.includes("gamma"), "hidden plugin skill came back after remount");
   });
 }
 
-// ── 3. 批量模式 + 迁移 ────────────────────────────────────────────────────
+// ── 3. 批量模式 + 迁移 + 批量分组（#76 / #82）───────────────────────────────
 {
+  const savedGroupPayloads = [];
+  const batchFace = {
+    ...rpc,
+    saveGroupSkill: async (payload) => { savedGroupPayloads.push(payload); return { groups: [{ id: "g1", name: "办公", scopes: { global: payload.names } }] }; }
+  };
   reset();
-  const base = await mount();
-  byClass(base.section, "SKV_toolButton")[1].props.onClick();
-  const batched = await mount();
-  check("batch mode flips data-batch and keeps the checkboxes tabbable", () => {
-    assert(batched.section.props["data-batch"] === "true", "data-batch not set");
-    const boxes = byClass(batched.section, "SKV_checkBox");
-    assert(boxes.length >= 4, "checkboxes missing");
-    assert(boxes[0].props.tabIndex === 0, "checkbox should be tabbable in batch mode");
-    assert(byClass(batched.section, "SKV_batchBar").length === 1, "batch bar missing");
+  let view = await mount(batchFace);
+  const batchBtn = findAll(byClass(view.section, "SKW_sideActions")[0], (n) => n.type === "button" && textOf(n).includes("批量"))[0];
+  batchBtn.props.onClick();
+  view = paint(batchFace);
+  check("批量按钮进入批量模式并渲染复选框与底部批量栏", () => {
+    assert(byClass(view.section, "SKW_batchDock").length === 1, "SKW_batchDock missing");
+    assert(byClass(view.section, "SKW_rowCheck").length >= 4, "row checkboxes missing");
   });
-  byClass(batched.section, "SKV_checkBox")[0].props.onChange();
-  byClass(batched.section, "SKV_checkBox")[1].props.onChange();
-  const selected = await mount();
-  const bar = byClass(selected.section, "SKV_batchBar")[0];
-  check("batch bar counts the selection and enables 迁移到…", () => {
-    assert(bar.props.children[0].props.children === "已选 2 项", "counter wrong: " + bar.props.children[0].props.children);
-    const go = findAll(bar, (n) => typeof n.props.className === "string" && n.props.className.includes("SKV_batchGo"))[0];
-    assert(go.props.disabled === false, "primary button should be enabled");
-    const marked = byClass(selected.section, "SKV_card").filter((c) => c.props["data-selected"] === "true");
-    assert(marked.length === 2, "selected rows must be marked: " + marked.length);
+  byClass(view.section, "SKW_rowCheck")[0].props.onChange();
+  byClass(view.section, "SKW_rowCheck")[1].props.onChange();
+  view = paint(batchFace);
+  const dock = byClass(view.section, "SKW_batchDock")[0];
+  check("批量栏统计已选项并提供分组与迁移菜单", () => {
+    assert(textOf(byClass(dock, "SKW_batchHead")[0]).includes("已选 2 项"), "counter wrong: " + textOf(dock));
   });
-  const menus = findAll(selected.section, (n) => n.type === MenuStub).filter((menu) => Array.isArray(menu.props.items) && menu.props.items.some((item) => String(item.id).includes("advanced")));
-  check("migrate menu offers every other workspace plus the advanced entry", () => {
-    assert(menus.length === 1, "batch target menu missing");
-    const items = menus[0].props.items;
-    assert(items.some((item) => item.id === "C:/proj/two"), "missing empty workspace");
-    assert(items.some((item) => item.id === "C:/proj/one"), "missing workspace one");
-    assert(!items.some((item) => item.id === "global" && item.id === "global" && false), "global is the current scope and must be absent");
-    assert(items.some((item) => String(item.id).includes("advanced")), "advanced entry missing");
-  });
-  menus[0].props.onSelect("C:/proj/two");
+  const groupBtn = findAll(dock, (n) => n.type === "button" && textOf(n) === "分组…")[0];
+  groupBtn.props.onClick();
+  view = paint(batchFace);
+  const addToOffice = findAll(byClass(view.section, "SKW_batchDock")[0], (n) => n.type === "button" && textOf(n).includes("添加到「办公」"))[0];
+  addToOffice.props.onClick();
   await flush();
-  const after = await mount();
-  check("quick migrate sends a move payload and leaves batch mode", () => {
-    assert(batchCalls.length === 1, "batchMigrateSkill not called");
-    assert(batchCalls[0].mode === "move" && batchCalls[0].from === null, "payload wrong: " + JSON.stringify(batchCalls[0]));
-    assert(batchCalls[0].targets.length === 1 && batchCalls[0].targets[0] === "C:/proj/two", "targets wrong");
-    assert(batchCalls[0].names.length === 2, "names wrong: " + JSON.stringify(batchCalls[0].names));
-    assert(after.section.props["data-batch"] === undefined, "batch mode should be over");
-    const toast = byClass(after.section, "SKV_toast")[0];
-    assert(toast.props["data-show"] === "true", "migration toast missing");
+  check("批量「添加到「办公」」调用 saveGroupSkill 合并成员（#76）", () => {
+    assert(savedGroupPayloads.some((p) => p.id === "g1" && p.names.includes("alpha") && p.names.includes("beta")), "expected alpha+beta saved: " + JSON.stringify(savedGroupPayloads));
   });
 
-  // 「更多选项…」必须还能打开完整的批量迁移对话框（复制 / 多目标 / 失败明细）
+  // 快捷迁移与高级迁移弹窗 + Esc/遮罩关闭 (#82)
   reset();
-  const base2 = await mount();
-  byClass(base2.section, "SKV_toolButton")[1].props.onClick();
-  const batched2 = await mount();
-  byClass(batched2.section, "SKV_checkBox")[0].props.onChange();
-  const picked = await mount();
-  const batchMenu = findAll(picked.section, (n) => n.type === MenuStub).filter((menu) => Array.isArray(menu.props.items) && menu.props.items.some((item) => String(item.id).includes("advanced")))[0];
-  const advancedItem = batchMenu.props.items.find((item) => String(item.id).includes("advanced"));
-  batchMenu.props.onSelect(advancedItem.id);
+  view = await mount(batchFace);
+  findAll(byClass(view.section, "SKW_sideActions")[0], (n) => n.type === "button" && textOf(n).includes("批量"))[0].props.onClick();
+  view = paint(batchFace);
+  byClass(view.section, "SKW_rowCheck")[0].props.onChange();
+  view = paint(batchFace);
+  findAll(byClass(view.section, "SKW_batchDock")[0], (n) => n.type === "button" && textOf(n) === "迁移到…")[0].props.onClick();
+  view = paint(batchFace);
+  findAll(byClass(view.section, "SKW_batchDock")[0], (n) => n.type === "button" && textOf(n) === "two")[0].props.onClick();
   await flush();
-  const dialog = await mount();
-  const dialogEl = findAll(dialog.section, (n) => n.type && n.type.name === "MigrateDialog")[0];
-  const renderedDialog = dialogEl === undefined ? null : (() => { cursor = 0; current = "MigrateDialog"; return dialogEl.type(dialogEl.props); })();
-  check("the advanced entry opens the full batch-migrate dialog with the scope prefilled", () => {
-    assert(renderedDialog !== null, "migrate dialog did not open");
-    assert(renderedDialog.props.className === "SKV_scopeOverlay", "dialog root wrong: " + renderedDialog.props.className);
-    const fromRadios = byClass(renderedDialog, "SKV_targetItem").filter((row) => row.props.children[0].props.name === "migrate-from");
-    const checkedFrom = fromRadios.filter((row) => row.props.children[0].props.checked === true);
-    assert(checkedFrom.length === 1 && String(checkedFrom[0].props.children[1].props.children) === "全局", "source workspace not prefilled");
-    const rows = byClass(renderedDialog, "SKV_skillRow");
-    assert(rows.length === 4, "expected the source-scope skills to be listed: " + rows.length);
-    assert(rows.filter((row) => row.props.children[0].props.checked === true).length === 1, "the checkbox selection should carry over from the batch bar");
+  view = await mount(batchFace);
+  check("快捷迁移发送 move 请求并退出批量模式弹出提示", () => {
+    assert(batchCalls.length === 1 && batchCalls[0].mode === "move" && batchCalls[0].targets[0] === "C:/proj/two", "batchMigrateSkill payload wrong: " + JSON.stringify(batchCalls));
+    assert(byClass(view.section, "SKW_batchDock").length === 0, "batch mode should close after migrate");
+    assert(byClass(view.section, "SKV_toast")[0]?.props["data-show"] === "true", "migration toast missing");
+  });
+
+  // 从技能详情点「移动 / 复制」打开 MigrateDialog，Esc 关闭 (#82)
+  const moveBtn = findAll(byClass(view.section, "SKW_hero")[0], (n) => n.type === "button" && textOf(n).includes("移动 / 复制"))[0];
+  moveBtn.props.onClick();
+  view = await mount(batchFace);
+  const dialogEl = () => findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "MigrateDialog")[0];
+  check("详情顶栏「移动 / 复制」打开 MigrateDialog 且 Esc 可关闭（#82）", () => {
+    assert(dialogEl() !== undefined, "MigrateDialog did not open");
+    dispatchDocument("keydown", { key: "Escape" });
+    view = paint(batchFace);
+    assert(dialogEl() === undefined, "MigrateDialog must close on Escape");
   });
 }
 
 // ── 4. 删除：乐观删除 + 撤销 ──────────────────────────────────────────────
 {
   reset();
-  const base = await mount();
-  const del = byClass(base.section, "SKV_rowDelete")[0];
-  const targetName = String(del.props["aria-label"]).replace("删除 ", "");
-  del.props.onClick();
-  const fading = paint(rpc);   // 同步再渲染一次 = 点击后的那一帧，RPC 还没落地
+  let view = await mount();
+  const delBtn = findAll(byClass(view.section, "SKW_workspace")[0], (n) => n.type === "button" && textOf(n) === "删除技能")[0];
+  assert(delBtn !== undefined, "delete button missing in detail workspace");
+  const targetName = textOf(byClass(view.section, "SKW_heroTitle")[0]);
+  delBtn.props.onClick();
+  const fading = paint(rpc);
   check("delete marks the row as removing before the RPC lands", () => {
-    const marked = byClass(fading.section, "SKV_card").filter((c) => c.props["data-removing"] === "true");
-    assert(marked.length === 1, "expected exactly one fading row, got " + marked.length);
-    assert(marked[0].props["data-skill-name"] === targetName, "wrong row fading: " + marked[0].props["data-skill-name"]);
+    const marked = byClass(fading.section, "SKW_row").filter((r) => r.props["data-removing"] === "true");
+    assert(marked.length === 1 && marked[0].props["data-skill-name"] === targetName, "wrong row fading");
   });
   await flush();
   const after = await mount();
-  check("delete removes the row optimistically and raises an undo toast", () => {
+  check("delete removes the row and raises an undo toast", () => {
     assert(deleted.includes(targetName), "removeSkill not called: " + JSON.stringify(deleted));
-    const names = byClass(after.section, "SKV_card").map((c) => c.props["data-skill-name"]);
+    const names = byClass(after.section, "SKW_row").map((r) => r.props["data-skill-name"]);
     assert(!names.includes(targetName), "row should be gone: " + JSON.stringify(names));
     const toast = byClass(after.section, "SKV_toast")[0];
-    assert(toast.props["data-show"] === "true", "toast not shown");
-    assert(String(toast.props.children[0].props.children).includes("已删除 " + targetName), "toast text wrong: " + toast.props.children[0].props.children);
-    const undo = findAll(toast, (n) => n.props.className === "SKV_toastAction")[0];
-    assert(undo !== undefined && undo.props.children === "撤销", "undo button missing");
+    assert(toast.props["data-show"] === "true" && textOf(toast).includes("已删除 " + targetName), "toast text wrong");
   });
   const toast = byClass(after.section, "SKV_toast")[0];
   findAll(toast, (n) => n.props.className === "SKV_toastAction")[0].props.onClick();
   await flush();
   check("undo re-adds the skill through addSkill with the captured body", () => {
     assert(addCalls.length === 1, "addSkill not called");
-    const payload = addCalls[0];
-    assert(payload.kind === "auto", "kind wrong");
-    assert(payload.files[0].path === targetName + "/SKILL.md", "restore path wrong: " + payload.files[0].path);
-    const decoded = Buffer.from(payload.files[0].base64, "base64").toString("utf8");
+    assert(addCalls[0].files[0].path === targetName + "/SKILL.md", "restore path wrong: " + addCalls[0].files[0].path);
+    const decoded = Buffer.from(addCalls[0].files[0].base64, "base64").toString("utf8");
     assert(decoded.includes("body of " + targetName), "restored body wrong: " + decoded);
-    assert(payload.workspace === null, "global skill must restore with workspace=null");
   });
 }
 
-// ── 5. 打开目录 / 偏好项 ──────────────────────────────────────────────────
+// ── 5. 打开目录与槽位唯一性（Issue #27）──────────────────────────────────
 {
+  const triggerOpenFolder = (section) => {
+    const btn = findAll(byClass(section, "SKW_hero")[0], (n) => n.type === "button" && textOf(n).includes("打开目录"))[0];
+    assert(btn !== undefined, "open-folder button missing in detail hero");
+    btn.props.onClick();
+  };
   reset();
-  const base = await mount();
-  byClass(base.section, "SKV_toolButton")[0].props.onClick();
+  clipboardWrites.length = 0;
+  let base = await mount();
+  triggerOpenFolder(base.section);
   await flush();
-  const after = await mount();
+  let after = await mount();
   check("open-folder copies the resolved skill root and echoes it in the notice", () => {
-    const text = byClass(after.section, "SKV_noticeText").map((n) => n.props.children).join(" | ");
-    assert(text.includes("C:/Users/x/.dsh/skills"), "path not echoed: " + text);
-    assert(text.includes("剪贴板"), "clipboard fallback wording missing: " + text);
-    assert(clipboardWrites.length === 1 && clipboardWrites[0] === "C:/Users/x/.dsh/skills", "clipboard never received the path: " + JSON.stringify(clipboardWrites));
+    const text = byClass(after.section, "SKW_alertText").map(textOf).join(" | ");
+    assert(text.includes("C:/Users/x/.dsh/skills") && text.includes("剪贴板"), "notice wrong: " + text);
+    assert(clipboardWrites.length === 1 && clipboardWrites[0] === "C:/Users/x/.dsh/skills", "clipboard wrong");
   });
   {
-    // 没有剪贴板 API 时：通知条要摊开路径让用户手抄
     const saved = navigatorStub.clipboard;
     navigatorStub.clipboard = undefined;
     reset();
     const bare = await mount();
-    byClass(bare.section, "SKV_toolButton")[0].props.onClick();
+    triggerOpenFolder(bare.section);
     await flush();
     const notice = await mount();
-    check("open-folder falls back to showing the path when there is no clipboard", () => {
-      const text = byClass(notice.section, "SKV_noticeText").map((n) => n.props.children).join(" | ");
-      assert(text.includes("手动复制"), "manual-copy wording missing: " + text);
-      assert(text.includes("C:/Users/x/.dsh/skills"), "path not shown: " + text);
+    check("open-folder falls back to manual copy when clipboard is unavailable", () => {
+      const text = byClass(notice.section, "SKW_alertText").map(textOf).join(" | ");
+      assert(text.includes("手动复制") && text.includes("C:/Users/x/.dsh/skills"), "manual fallback wrong: " + text);
     });
     navigatorStub.clipboard = saved;
   }
   {
-    // 真实 rel 形态（目录路径 "alpha"，不是 "alpha/SKILL.md"）+ Windows 反斜杠绝对路径：
-    // 这是 2026-10-19 用户报「每个工作区都拿不到根路径」的那个组合。
-    reset();
-    const dirRelRpc = {
-      ...rpc,
-      listSkills: async () => ({
-        skills: [{ name: "alpha", description: "A", provider: "filesystem", source: "user", enabled: true, rel: "alpha", scope: { kind: "global" } }]
-      }),
-      loadContent: async () => ({
-        name: "alpha",
-        description: "A",
-        content: "x",
-        provider: "filesystem",
-        path: "C:\\Users\\x\\.dsh\\skills\\alpha\\SKILL.md"
-      })
-    };
-    const mounted = await mount(dirRelRpc);
-    byClass(mounted.section, "SKV_toolButton")[0].props.onClick();
-    await flush();
-    const noticeView = await mount(dirRelRpc);
-    check("open-folder understands the real rel shape (directory path, backslash file path)", () => {
-      const text = byClass(noticeView.section, "SKV_noticeText").map((n) => n.props.children).join(" | ");
-      assert(text.includes("C:/Users/x/.dsh/skills"), "skill root lost for real rel shape: " + text);
-      assert(!text.includes("拿不到"), "must not report the unavailable message: " + text);
-    });
-  }
-  {
-    // 工作区作用域里读不到任何正文时，仍应给出 <工作区>/.dsh/skills（以前这里被提前 return 掉）。
-    reset();
-    const offlineRpc = {
-      ...rpc,
-      listSkills: async () => ({
-        skills: [{ name: "delta", description: "D", provider: "filesystem", source: "user", enabled: true, rel: "delta", scope: { kind: "workspace", path: "C:/proj/one" } }]
-      }),
-      loadContent: async () => { throw new Error("unreadable"); }
-    };
-    const wsView = await mount(offlineRpc);
-    const one = byClass(wsView.section, "SKV_railItem").find((row) => row.props.children[0].props.children === "one");
-    assert(one, "workspace rail item missing");
-    one.props.onClick({ currentTarget: { offsetTop: 0, offsetHeight: 34 } });
-    await flush();
-    const wsMounted = await mount(offlineRpc);
-    byClass(wsMounted.section, "SKV_toolButton")[0].props.onClick();
-    await flush();
-    const wsNotice = await mount(offlineRpc);
-    check("open-folder falls back to <workspace>/.dsh/skills when content cannot be read", () => {
-      const text = byClass(wsNotice.section, "SKV_noticeText").map((n) => n.props.children).join(" | ");
-      assert(text.includes("C:/proj/one/.dsh/skills"), "workspace fallback lost: " + text);
-    });
-  }
-  {
-    // 正常路径：宿主真的去弹资源管理器，不再退回剪贴板。
-    // 宿主会把面板传来的正斜杠路径换成本机分隔符再交给 explorer（src/reveal.ts），
-    // 提示条要显示宿主回传的那份，否则用户看到的是 explorer 根本不认的形态。
     reset();
     const revealed = [];
     clipboardWrites.length = 0;
     const nativeRoot = process.platform === "win32" ? "C:\\Users\\x\\.dsh\\skills" : "C:/Users/x/.dsh/skills";
-    const openRpc = {
-      ...rpc,
-      openFolder: async (path) => {
-        revealed.push(path);
-        return { opened: nativeRoot, command: "explorer.exe" };
-      }
-    };
+    const openRpc = { ...rpc, openFolder: async (p) => { revealed.push(p); return { opened: nativeRoot, command: "explorer.exe" }; } };
     const clicked = await mount(openRpc);
-    byClass(clicked.section, "SKV_toolButton")[0].props.onClick();
+    triggerOpenFolder(clicked.section);
     await flush();
     const revealedView = await mount(openRpc);
-    check("open-folder asks the host to reveal the directory (no clipboard fallback)", () => {
-      const text = byClass(revealedView.section, "SKV_noticeText").map((n) => n.props.children).join(" | ");
-      assert(revealed.length === 1 && revealed[0] === "C:/Users/x/.dsh/skills", "host was not asked: " + JSON.stringify(revealed));
-      assert(text.includes("已在资源管理器里打开"), "success wording missing: " + text);
-      assert(text.includes(nativeRoot), "notice must echo the host-normalised path, got: " + text);
-      assert(clipboardWrites.length === 0, "must not touch the clipboard when revealing works");
+    check("open-folder asks host to reveal directory without touching clipboard", () => {
+      const text = [
+        ...byClass(revealedView.section, "SKW_alertText").map(textOf),
+        ...byClass(revealedView.section, "SKV_toastText").map(textOf)
+      ].join(" | ");
+      assert(revealed.length === 1 && revealed[0] === "C:/Users/x/.dsh/skills", "host not asked");
+      assert(text.includes("已在资源管理器里打开") && text.includes(nativeRoot), "reveal notice wrong: " + text);
+      assert(clipboardWrites.length === 0, "must not touch clipboard");
     });
   }
   check("the settings-page entry was dropped for good (Issue #27)", () => {
-    // 2026-10-15 定案：面板元素太多，设置页塞不下，两处渲染等于维护两套前端 —— 只留侧栏入口。
-    assert(source.includes("SKV_prefPanel") === false, "the preferences popover came back");
-    assert(source.includes("settings.plugins.tab") === false, "the settings-page slot registration came back");
-    assert(source.includes("entryPlacement") === false, "the entry-placement preference came back");
-    const registrations = [...source.matchAll(/slots\.inject\("([^"]+)"/g)].map((m) => m[1]);
-    const sorted = [...new Set(registrations)].sort().join(",");
-    assert(sorted === "main,sidebar.panellist", "unexpected slot registrations: " + sorted);
+    assert(source.includes("SKV_prefPanel") === false, "preferences popover came back");
+    assert(source.includes("settings.plugins.tab") === false, "settings-page slot came back");
+    const regs = [...source.matchAll(/slots\.inject\("([^"]+)"/g)].map((m) => m[1]);
+    assert([...new Set(regs)].sort().join(",") === "main,sidebar.panellist", "unexpected slots: " + regs.join(","));
   });
 }
 
-// ── 6. 空态 + 内联新建分组 ────────────────────────────────────────────────
+// ── 6. 全新分组管理工作区（干净列表行 + 无胶囊堆叠 + 空分组创建 + 即点即加）──
 {
+  let liveGroups = [
+    { id: "g1", name: "办公", scopes: { global: ["beta"] } },
+    { id: "g2", name: "组件", scopes: { "C:/proj/one": ["delta"] } }
+  ];
+  const grpFace = {
+    ...rpc,
+    listGroups: async () => ({ groups: liveGroups.map((g) => ({ ...g, scopes: { ...g.scopes } })) }),
+    saveGroupSkill: async (payload) => {
+      const hit = payload.id ? liveGroups.find((g) => g.id === payload.id) : undefined;
+      const sk = payload.scope ?? "global";
+      if (hit) {
+        hit.name = payload.name;
+        if (payload.names.length === 0) delete hit.scopes[sk];
+        else hit.scopes[sk] = [...payload.names];
+      } else {
+        const scopes = {};
+        if (payload.names.length > 0) scopes[sk] = [...payload.names];
+        liveGroups.push({ id: "g-created", name: payload.name, scopes });
+      }
+      return { groups: liveGroups.map((g) => ({ ...g, scopes: { ...g.scopes } })) };
+    },
+    deleteGroupSkill: async ({ id }) => {
+      liveGroups = liveGroups.filter((g) => g.id !== id);
+      return { groups: liveGroups.map((g) => ({ ...g, scopes: { ...g.scopes } })) };
+    }
+  };
   reset();
-  const before = skillRows;
-  skillRows = [];
-  const view = await mount();
-  check("empty list shows the centered 空态 copy", () => {
-    const emptyNode = byClass(view.section, "SKV_empty")[0];
-    assert(emptyNode !== undefined, "empty state missing");
-    assert(String(emptyNode.props.children).includes("这里还没有技能"), "copy wrong: " + emptyNode.props.children);
+  let view = await mount(grpFace);
+  const openGroupsBtn = findAll(view.section, (n) => n.type === "button" && n.props["data-action"] === "open-groups")[0];
+  openGroupsBtn.props.onClick();
+  view = paint(grpFace);
+
+  check("点击第 2 行「分组」进入右侧分组管理工作区且零胶囊堆叠", () => {
+    const main = byClass(view.section, "SKW_workspace")[0];
+    assert(textOf(main).includes("分组管理"), "groups workspace heading missing");
+    assert(byClass(main, "SKW_grpCard").length === 2, "expected 2 group cards");
+    assert(byClass(main, "SKW_pill").length === 0 && byClass(main, "SKW_groupTag").length === 0, "groups workspace must stay pill-free");
   });
-  skillRows = before;
-  const filled = await mount(undefined);
-  const dialogNodeOf = (section) => findAll(section, (n) => typeof n.type === "function" && n.type.name === "GroupDialog")[0];
-  check("toolbar keeps 新建分组 button alongside pane 新建分组 (#83)", () => {
-    assert(byClass(filled.section, "SKV_toolButton").some((n) => n.props["aria-label"] === "新建分组"), "toolbar new-group button must remain");
-    assert(byClass(filled.section, "SKV_paneNew").length === 1, "pane new-group button missing");
-  });
-  byClass(filled.section, "SKV_paneNew")[0].props.onClick();
-  const openedDlg = await mount();
-  check("pane 新建分组 opens full GroupDialog instead of inline text input (#83)", () => {
-    assert(byClass(openedDlg.section, "SKV_paneNewInput").length === 0, "old inline input should not appear");
-    const dlg = dialogNodeOf(openedDlg.section);
-    assert(dlg !== undefined && dlg.props.scope === "global", "GroupDialog must open with current scope prefilled");
-  });
-  dialogNodeOf(openedDlg.section).props.setName("新组");
-  const namedDlg = await mount();
-  dialogNodeOf(namedDlg.section).props.onSave();
+
+  // 支持不框选技能直接创建空分组
+  const createInput = findAll(byClass(view.section, "SKW_workspace")[0], (n) => n.type === "input")[0];
+  createInput.props.onChange({ target: { value: "新组" } });
+  view = paint(grpFace);
+  const createBtn = findAll(byClass(view.section, "SKW_workspace")[0], (n) => n.type === "button" && textOf(n) === "新建分组")[0];
+  assert(!createBtn.props.disabled, "create button must be enabled for empty group");
+  createBtn.props.onClick();
   await flush();
-  const afterCreate = await mount();
-  check("saving GroupDialog creates the group through saveGroupSkill and selects it (#83)", () => {
-    assert(dialogNodeOf(afterCreate.section) === undefined, "GroupDialog must close after saving");
-    const labels = byClass(afterCreate.section, "SKV_paneItem").map((n) => n.props.children[0].props.children);
-    assert(labels.some((label) => String(label).includes("新组")), "created group missing from the pane: " + JSON.stringify(labels));
+  view = paint(grpFace);
+  check("可直接新建空分组并立即展示在分组列表中", () => {
+    assert(liveGroups.some((g) => g.name === "新组"), "empty group was not saved");
+    assert(byClass(view.section, "SKW_grpCard").length === 3, "expected 3 group cards after create");
   });
-  byClass(afterCreate.section, "SKV_paneNew")[0].props.onClick();
-  const openedDlg2 = await mount();
-  dispatchDocument("keydown", { key: "Escape" });
-  const escaped = await mount();
-  check("Escape closes GroupDialog cleanly (#83)", () => {
-    assert(dialogNodeOf(escaped.section) === undefined, "GroupDialog must stay closed after Escape");
+
+  // 展开「添加技能」：仅列出当前工作区未加入的技能，点「添加」即刻保存
+  const newCard = byClass(view.section, "SKW_grpCard").find((c) => textOf(c).includes("新组"));
+  findAll(newCard, (n) => n.type === "button" && textOf(n) === "添加技能")[0].props.onClick();
+  view = paint(grpFace);
+  const addBox = byClass(view.section, "SKW_grpAddBox")[0];
+  check("「添加技能」仅列出当前工作区候选技能且不包含其他工作区", () => {
+    const txt = textOf(addBox);
+    assert(txt.includes("alpha") && txt.includes("omega") && !txt.includes("delta"), "candidate list wrong: " + txt);
+  });
+  findAll(addBox, (n) => n.type === "button" && textOf(n) === "添加")[0].props.onClick();
+  await flush();
+  view = paint(grpFace);
+  check("点击候选行「添加」立即加入当前工作区成员", () => {
+    const created = liveGroups.find((g) => g.name === "新组");
+    assert(Array.isArray(created?.scopes?.global) && created.scopes.global.length === 1, "member not added: " + JSON.stringify(created));
+  });
+
+  // 原地重命名跨工作区分组「组件」必须保留 C:/proj/one 成员
+  const compCard = byClass(view.section, "SKW_grpCard").find((c) => textOf(c).includes("组件"));
+  findAll(compCard, (n) => n.type === "button" && textOf(n) === "重命名")[0].props.onClick();
+  view = paint(grpFace);
+  const renameInput = findAll(byClass(view.section, "SKW_grpRenameRow")[0], (n) => n.type === "input")[0];
+  renameInput.props.onChange({ target: { value: "跨区组件" } });
+  view = paint(grpFace);
+  findAll(byClass(view.section, "SKW_grpRenameRow")[0], (n) => n.type === "button" && textOf(n) === "保存")[0].props.onClick();
+  await flush();
+  check("原地重命名跨工作区分组保留其原有工作区成员", () => {
+    const g2 = liveGroups.find((g) => g.id === "g2");
+    assert(g2?.name === "跨区组件" && g2.scopes["C:/proj/one"]?.includes("delta"), "rename damaged members: " + JSON.stringify(g2));
+  });
+
+  // 导入工作室使用自定义主题下拉框 SkillSelect（零原生 <select>）
+  findAll(view.section, (n) => n.type === "button" && n.props["data-action"] === "open-import")[0].props.onClick();
+  view = paint(grpFace);
+  check("导入技能工作室使用自定义主题下拉框而非原生 select", () => {
+    const ws = byClass(view.section, "SKW_workspace")[0];
+    assert(findAll(ws, (n) => n.type === "select").length === 0, "native <select> leaked into Import Studio");
+    assert(findAll(ws, (n) => typeof n.type === "function" && n.type.name === "SkillSelect").length === 1, "SkillSelect missing in Import Studio");
   });
 }
 
@@ -747,115 +739,35 @@ const assert = (cond, message) => { if (!cond) throw new Error(message); };
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
-// ── 9. Issue #82：弹层「点外部 / Esc」关闭 ────────────────────────────────
+// ── 9 & 10 & 11. 搜索匹配描述 (#79) + 弹层 Esc 关闭 (#82) ───────────────────
 {
   reset();
   let view = await mount();
-  const findAddButton = () => findAll(view.section, (n) => n.type === "button" && n.props["aria-label"] === "添加技能")[0];
-  const addMenuVisible = () => byClass(view.section, "SKV_addMenu").length === 1;
-  check("添加技能按钮存在（#82 的前置）", () => {
-    assert(findAddButton() !== undefined, "add button missing");
+  const search = findAll(view.section, (n) => n.type === "input" && n.props["data-role"] === "skill-search")[0];
+  check("技能目录搜索框存在（#79）", () => {
+    assert(search !== undefined, "skill-search input missing");
   });
-  findAddButton().props.onClick();
-  view = await mount();
-  check("点开添加技能菜单后菜单可见", () => {
-    assert(addMenuVisible(), "add menu did not open");
-  });
-  dispatchDocument("pointerdown", { target: { closest: () => null } });
-  view = await mount();
-  check("点菜单外部关闭添加技能菜单（#82）", () => {
-    assert(!addMenuVisible(), "menu must close when the click lands outside");
-  });
-  findAddButton().props.onClick();
-  view = await mount();
-  dispatchDocument("pointerdown", { target: { closest: () => ({}) } });
-  view = await mount();
-  check("点菜单内部不关闭（#82）", () => {
-    assert(addMenuVisible(), "inside clicks must not close the menu");
-  });
-  dispatchDocument("keydown", { key: "Escape" });
-  view = await mount();
-  check("Esc 关闭添加技能菜单（#82）", () => {
-    assert(!addMenuVisible(), "menu must close on Escape");
-  });
-}
-
-// ── 10. Issue #82：对话框点遮罩 / Esc 关闭 ────────────────────────────────
-// 渲染桩只调用 Section 本身（子组件只以元素形式存在），所以这里手动渲染一次
-// 对话框组件，拿到它真正的遮罩节点；Esc 走的是页面层的 hook（dispatchDocument）。
-const renderChild = (element) => {
-  const previousCursor = cursor;
-  const previousCurrent = current;
-  cursor = 0;
-  current = element.type.name || "child";
-  const before = pendingEffects.length;
-  const tree = element.type(element.props);
-  const effects = pendingEffects.splice(before);
-  cursor = previousCursor;
-  current = previousCurrent;
-  return { tree, effects };
-};
-{
-  reset();
-  let view = await mount();
-  const dialogElement = () => findAll(view.section, (n) => typeof n.type === "function" && n.type.name === "GroupDialog")[0];
-  const openEditor = () => {
-    const btn = findAll(view.section, (n) => n.type === "button" && n.props["aria-label"] === "新建分组")[0];
-    assert(btn !== undefined, "toolbar new-group button missing");
-    btn.props.onClick();
-  };
-  openEditor();
-  view = await mount();
-  check("分组编辑器打开（#82 的前置）", () => {
-    assert(dialogElement() !== undefined, "group dialog did not open");
-  });
-  const rendered = renderChild(dialogElement());
-  const overlay = () => byClass(rendered.tree, "SKV_scopeOverlay")[0];
-  const box = () => byClass(rendered.tree, "SKV_scopeBox")[0];
-  check("对话框渲染出遮罩与盒子（#82 的前置）", () => {
-    assert(overlay() !== undefined && box() !== undefined, "overlay/box missing");
-  });
-  overlay().props.onClick({ target: box(), currentTarget: overlay() });
-  view = await mount();
-  check("点对话框内部不关闭（#82）", () => {
-    assert(dialogElement() !== undefined, "inside clicks must not close the dialog");
-  });
-  const again = renderChild(dialogElement());
-  const overlay2 = byClass(again.tree, "SKV_scopeOverlay")[0];
-  overlay2.props.onClick({ target: overlay2, currentTarget: overlay2 });
-  view = await mount();
-  check("点遮罩关闭分组编辑器（#82）", () => {
-    assert(dialogElement() === undefined, "dialog must close on backdrop click");
-  });
-  openEditor();
-  view = await mount();
-  dispatchDocument("keydown", { key: "Escape" });
-  view = await mount();
-  check("Esc 关闭分组编辑器（#82）", () => {
-    assert(dialogElement() === undefined, "dialog must close on Escape");
-  });
-}
-
-// ── 11. Issue #79：搜索匹配描述 ───────────────────────────────────────────
-{
-  reset();
-  let view = await mount();
-  const search = findAll(view.section, (n) => n.type === "input" && n.props.className === "SKV_searchField")[0];
-  check("搜索框存在（#79 的前置）", () => {
-    assert(search !== undefined, "search field missing");
-  });
-  search.props.onChange({ currentTarget: { value: "B 技能" } });
-  view = await mount();
+  search.props.onChange({ target: { value: "B 技能" } });
+  view = paint(rpc);
   check("搜描述能命中技能（#79）", () => {
-    const names = findAll(view.section, (n) => typeof n.props["data-skill-name"] === "string").map((n) => n.props["data-skill-name"]);
-    assert(names.includes("beta"), "description match must keep beta, got " + JSON.stringify(names));
-    assert(!names.includes("alpha"), "alpha should be filtered out, got " + JSON.stringify(names));
+    const names = byClass(view.section, "SKW_row").map((n) => n.props["data-skill-name"]);
+    assert(names.includes("beta") && !names.includes("alpha"), "description match failed: " + JSON.stringify(names));
   });
-  search.props.onChange({ currentTarget: { value: "alpha" } });
-  view = await mount();
-  check("搜名字仍能命中技能（#79 没有回归）", () => {
-    const names = findAll(view.section, (n) => typeof n.props["data-skill-name"] === "string").map((n) => n.props["data-skill-name"]);
-    assert(names.includes("alpha"), "name match must keep alpha, got " + JSON.stringify(names));
+  search.props.onChange({ target: { value: "alpha" } });
+  view = paint(rpc);
+  check("搜名字仍能命中技能（#79）", () => {
+    const names = byClass(view.section, "SKW_row").map((n) => n.props["data-skill-name"]);
+    assert(names.includes("alpha"), "name match failed: " + JSON.stringify(names));
+  });
+  // Esc 关闭工作区与筛选浮层 (#82)
+  byClass(view.section, "SKW_wsBtn")[0].props.onClick();
+  view = paint(rpc);
+  runEffects(view.effects);
+  assert(byClass(view.section, "SKV_scopeMenu").length === 1, "workspace menu did not open");
+  dispatchDocument("keydown", { key: "Escape" });
+  view = paint(rpc);
+  check("Esc 关闭工作区下拉菜单（#82）", () => {
+    assert(byClass(view.section, "SKV_scopeMenu").length === 0, "workspace menu must close on Escape");
   });
 }
 
@@ -977,9 +889,9 @@ const renderChild = (element) => {
     }
     assert(offenders.length === 0, "CJK left in the en table: " + JSON.stringify(offenders));
   });
-  check("every referenced SKV_ class exists in the injected CSS", () => {
+  check("every referenced SKV_ and SKW_ class exists in the injected CSS", () => {
     const cssText = styleTags.map((tag) => String(tag.textContent ?? "")).join("\n");
-    const used = new Set([...source.matchAll(/\bSKV_[A-Za-z0-9_]+/g)].map((hit) => hit[0]));
+    const used = new Set([...source.matchAll(/"(SK[VW]_[A-Za-z0-9_]+)"/g)].map((hit) => hit[1]));
     const missing = [...used].filter((name) => !cssText.includes("." + name));
     assert(missing.length === 0, "class names used but not styled: " + JSON.stringify(missing));
   });
@@ -1010,17 +922,16 @@ const renderChild = (element) => {
 
 // ── 6. 「未分组」只在有意义时出现 ─────────────────────────────────────────
 {
-  const paneLabels = (view) => byClass(view.section, "SKV_paneItem").map((n) => n.props.children[0].props.children);
+  const chipTexts = (view) => byClass(byClass(view.section, "SKW_sideChips")[0], "SKW_chip").map(textOf);
 
   reset();
   const noGroups = await mount({ ...rpc, listGroups: async () => ({ groups: [] }) });
-  check("without any group the 未分组 row is not rendered", () => {
-    const labels = paneLabels(noGroups);
-    assert(!labels.includes("未分组"), "ungrouped row leaked with zero groups: " + JSON.stringify(labels));
-    assert(labels[0] === "全部", "全部 must still be there: " + JSON.stringify(labels));
+  check("without any group the 未分组 chip is not rendered", () => {
+    const labels = chipTexts(noGroups);
+    assert(!labels.some((l) => l.startsWith("未分组")), "ungrouped chip leaked with zero groups: " + JSON.stringify(labels));
+    assert(labels[0].startsWith("全部"), "全部 must still be there: " + JSON.stringify(labels));
   });
 
-  // 「全部分组」要按**分组配置**来模拟：unGrouped 的判据是组的 scopes，不是技能自带的 groups。
   reset();
   const allGrouped = await mount({
     ...rpc,
@@ -1028,10 +939,10 @@ const renderChild = (element) => {
       groups: [{ id: "g1", name: "办公", scopes: { global: ["alpha", "beta", "gamma", "omega"], "C:/proj/one": ["delta"] } }]
     })
   });
-  check("when every skill is grouped the 未分组 row is not rendered", () => {
-    const labels = paneLabels(allGrouped);
-    assert(!labels.includes("未分组"), "ungrouped row leaked with nothing ungrouped: " + JSON.stringify(labels));
-    assert(labels.includes("办公") || labels.includes("组件"), "group rows disappeared: " + JSON.stringify(labels));
+  check("when every skill is grouped the 未分组 chip is not rendered", () => {
+    const labels = chipTexts(allGrouped);
+    assert(!labels.some((l) => l.startsWith("未分组")), "ungrouped chip leaked with nothing ungrouped: " + JSON.stringify(labels));
+    assert(labels.some((l) => l.startsWith("办公")), "group chip disappeared: " + JSON.stringify(labels));
   });
 }
 
@@ -1059,214 +970,15 @@ const renderChild = (element) => {
   });
 }
 
-// ── 8. 布局开关（Issue #50）：三栏 ↔ 简洁 ────────────────────────────────
+// ── 8. 窄屏主从响应样式（技能工作台 + MCP 工作台，Issue #71）────────────────
 {
-  reset();
-  let view = await mount();
-  const toggleOf = (node) => findAll(node, (n) => n.type === "button" && n.props["data-layout-toggle"] === "true")[0];
-  const scopeButtonOf = (node) => byClass(node, "SKV_scopeSelect")[0];
-  const menuItemsOf = (node) => byClass(node, "SKV_scopeMenuItem");
-  const itemLabelOf = (item) => item.props.children[0].props.children;
-
-  check("工具栏里有布局开关，默认三栏", () => {
-    assert(toggleOf(view.section), "layout toggle missing from the toolbar");
-    assert(view.section.props["data-layout"] === "three", "default layout must be three columns");
-    assert(byClass(view.section, "SKV_rail").length === 1 && byClass(view.section, "SKV_pane").length === 1, "three-column shell broken");
-    assert(byClass(view.section, "SKV_filterBar").length === 0, "compact filter bar must be hidden by default");
-  });
-
-  toggleOf(view.section).props.onClick();
-  view = await mount();
-  check("切到简洁模式：两栏收起、筛选条出现", () => {
-    assert(view.section.props["data-layout"] === "compact", "layout did not switch: " + view.section.props["data-layout"]);
-    assert(byClass(view.section, "SKV_rail").length === 0, "rail still rendered in compact layout");
-    assert(byClass(view.section, "SKV_pane").length === 0, "pane still rendered in compact layout");
-    assert(byClass(view.section, "SKV_mainCol").length === 1, "main column disappeared");
-    assert(byClass(view.section, "SKV_filterBar").length === 1, "compact filter bar missing");
-  });
-  check("工作区是折叠式下拉按钮，不是一串 chip", () => {
-    const button = scopeButtonOf(view.section);
-    assert(button, "workspace dropdown button (SKV_scopeSelect) is missing");
-    assert(button.props["aria-expanded"] === false, "dropdown must start collapsed");
-    assert(byClass(view.section, "SKV_scopeMenu").length === 0, "menu must not be rendered while collapsed");
-    const chipLabels = byClass(view.section, "SKV_groupItem").map((chip) => (typeof chip.props.children[0] === "string" ? chip.props.children[0] : ""));
-    assert(!chipLabels.includes("全局") && !chipLabels.includes("one"), "workspace leaked into the chip row: " + JSON.stringify(chipLabels));
-  });
-  check("下拉展开后是表单：全局 + 各工作区，当前项打勾、可点外部收起", () => {
-    scopeButtonOf(view.section).props.onClick();
-    view = paint(rpc);
-    assert(byClass(view.section, "SKV_scopeMenu").length === 1, "menu did not open");
-    assert(byClass(view.section, "SKV_scopeMenuOverlay").length === 1, "click-away overlay missing");
-    const labels = menuItemsOf(view.section).map(itemLabelOf);
-    assert(labels[0] === "全局", "first menu item must be 全局: " + JSON.stringify(labels));
-    assert(labels.includes("one"), "workspace item missing from the menu: " + JSON.stringify(labels));
-    const active = menuItemsOf(view.section).filter((item) => item.props["data-active"] === "true");
-    assert(active.length === 1 && itemLabelOf(active[0]) === "全局", "current scope is not marked in the menu");
-    byClass(view.section, "SKV_scopeMenuOverlay")[0].props.onClick();
-    view = paint(rpc);
-    assert(byClass(view.section, "SKV_scopeMenu").length === 0, "clicking the overlay must close the menu");
-  });
-  check("分组横栏还在，且只列分组（全部 / 分组名）", () => {
-    const bars = byClass(view.section, "SKV_groupBar");
-    assert(bars.length === 1, "expected exactly one group row, got " + bars.length);
-    const labels = byClass(view.section, "SKV_groupItem").map((chip) => (typeof chip.props.children[0] === "string" ? chip.props.children[0] : ""));
-    assert(labels.includes("全部") && labels.includes("办公"), "group chips missing: " + JSON.stringify(labels));
-    const active = byClass(view.section, "SKV_groupItem").filter((chip) => chip.props["data-active"] === "true");
-    assert(active.length === 1 && active[0].props.children[0] === "全部", "group filter must start on 全部");
-  });
-  check("简洁模式一行两个技能（旧版排列）", () => {
+  check("技能与 MCP 工作台均包含 860px 窄屏单栏切换规则", () => {
     const cssText = styleTags.map((tag) => String(tag.textContent ?? "")).join(String.fromCharCode(10));
-    assert(cssText.includes(".SKV_section[data-layout=compact] .SKV_cards{grid-template-columns:repeat(2,minmax(0,1fr))"), "compact cards must be two per row");
-    assert(cssText.includes(".SKV_section[data-layout=compact] .SKV_mainScroll>.SKV_catalog{max-width:940px"), "compact content width not widened");
-  });
-  check("从下拉选工作区只筛该作用域，切回三栏不丢选择", () => {
-    scopeButtonOf(view.section).props.onClick();
-    view = paint(rpc);
-    const target = menuItemsOf(view.section).find((item) => itemLabelOf(item) === "one");
-    assert(target, "workspace item for one/ is missing");
-    target.props.onClick();
-    view = paint(rpc);
-    assert(byClass(view.section, "SKV_scopeMenu").length === 0, "menu must close after picking a workspace");
-    const cards = findAll(view.section, (n) => n.props["data-skill-name"] !== undefined);
-    assert(cards.length === 1 && cards[0].props["data-skill-name"] === "delta", "compact workspace filter did not narrow the list");
-    const label = byClass(view.section, "SKV_scopeSelectLabel")[0];
-    assert(label && label.props.children === "one", "dropdown did not follow the selection: " + (label && label.props.children));
-    toggleOf(view.section).props.onClick();
-    view = paint(rpc);
-    assert(view.section.props["data-layout"] === "three", "could not switch back to three columns");
-    assert(byClass(view.section, "SKV_rail").length === 1, "rail did not come back");
-    const railActive = byClass(view.section, "SKV_railItem").filter((item) => item.props["data-active"] === "true");
-    assert(railActive.length === 1 && railActive[0].props.children[0].props.children === "one", "three-column rail lost the selection");
-  });
-  check("布局选择写进 localStorage（同一个键前缀）", () => {
-    assert(store.get("dsh-skill-mcp-panel:layout") === "three", "layout preference not persisted: " + store.get("dsh-skill-mcp-panel:layout"));
-  });
-}
-
-// ── 8b. 窄屏自动用简洁布局（Issue #71：手机远控）──────────────────────────
-{
-  const toggleOf = (node) => findAll(node, (n) => n.type === "button" && n.props["data-layout-toggle"] === "true")[0];
-  reset();
-  setViewportNarrow(true);
-  let view = await mount();
-  check("窄屏（≤820px）自动换成简洁外壳，不再渲染左轨/中栏", () => {
-    assert(view.section.props["data-layout"] === "compact", "narrow viewport must force the compact layout: " + view.section.props["data-layout"]);
-    assert(view.section.props["data-layout-forced"] === "true", "forced layout must be marked (data-layout-forced)");
-    assert(byClass(view.section, "SKV_rail").length === 0, "rail must not render on a narrow viewport");
-    assert(byClass(view.section, "SKV_pane").length === 0, "pane must not render on a narrow viewport");
-    assert(byClass(view.section, "SKV_filterBar").length === 1, "compact filter bar missing on a narrow viewport");
-  });
-  check("窄屏隐藏布局开关（三栏在手机上会把内容裁掉）", () => {
-    assert(toggleOf(view.section) === undefined, "layout toggle must be hidden on a narrow viewport");
-    const labels = byClass(view.section, "SKV_toolButton").map((n) => n.props["aria-label"]);
-    assert(labels.length === 4, "expected 4 toolbar buttons on a narrow viewport, got " + labels.length);
-    assert(!labels.includes("切换到简洁模式") && !labels.includes("切回三栏模式"), "layout toggle label leaked: " + JSON.stringify(labels));
-  });
-  check("窄屏自动切换不覆盖用户偏好（不改 localStorage）", () => {
-    assert(store.get("dsh-skill-mcp-panel:layout") === undefined, "auto compact must not persist a preference: " + store.get("dsh-skill-mcp-panel:layout"));
-  });
-  setViewportNarrow(false);
-  view = paint(rpc);
-  check("窗口拉宽后回到用户自己的选择（默认三栏），开关也回来", () => {
-    assert(view.section.props["data-layout"] === "three", "widening must restore the three-column layout: " + view.section.props["data-layout"]);
-    assert(view.section.props["data-layout-forced"] === undefined, "forced marker left behind after widening");
-    assert(byClass(view.section, "SKV_rail").length === 1 && byClass(view.section, "SKV_pane").length === 1, "three-column shell did not come back");
-    assert(toggleOf(view.section), "layout toggle must come back after widening");
-  });
-}
-
-// 窗口宽 ≠ 面板宽：面板挂在宿主主区里，左侧会话栏要占一截，按面板自身宽度也要切。
-{
-  const toggleOf = (node) => findAll(node, (n) => n.type === "button" && n.props["data-layout-toggle"] === "true")[0];
-  reset();
-  setViewportNarrow(false);
-  containerWidth = 700;
-  let view = await mount();
-  check("窗口不窄但面板只有 700px：按面板宽度自动切简洁", () => {
-    assert(view.section.props["data-layout"] === "compact", "a 700px-wide panel must use the compact layout: " + view.section.props["data-layout"]);
-    assert(view.section.props["data-layout-forced"] === "true", "panel-width forced layout must be marked");
-    assert(toggleOf(view.section) === undefined, "layout toggle must be hidden when the panel itself is narrow");
-    assert(byClass(view.section, "SKV_rail").length === 0, "rail must not render inside a narrow panel");
-  });
-  containerWidth = 1000;
-  fireResize();
-  view = paint(rpc);
-  check("面板拉宽到 1000px：恢复三栏，开关回来", () => {
-    assert(view.section.props["data-layout"] === "three", "widening the panel must restore three columns: " + view.section.props["data-layout"]);
-    assert(view.section.props["data-layout-forced"] === undefined, "forced marker left behind after widening the panel");
-    assert(toggleOf(view.section), "layout toggle must come back when the panel is wide");
-  });
-}
-
-// 手动选过简洁的人，窄屏→宽屏后仍留在简洁（偏好优先于视口）。
-{
-  const toggleOf = (node) => findAll(node, (n) => n.type === "button" && n.props["data-layout-toggle"] === "true")[0];
-  reset();
-  store.set("dsh-skill-mcp-panel:layout", "compact");
-  setViewportNarrow(true);
-  let view = await mount();
-  setViewportNarrow(false);
-  view = paint(rpc);
-  check("偏好是简洁时，宽屏也保持简洁", () => {
-    assert(view.section.props["data-layout"] === "compact", "manual compact preference must survive widening: " + view.section.props["data-layout"]);
-    assert(view.section.props["data-layout-forced"] === undefined, "a manual compact layout is not forced");
-    assert(toggleOf(view.section), "layout toggle must be available when the viewport is wide");
-  });
-  toggleOf(view.section).props.onClick();
-  view = paint(rpc);
-  check("宽屏下手动切回三栏仍然有效", () => {
-    assert(view.section.props["data-layout"] === "three", "toggle to three columns failed");
-    assert(store.get("dsh-skill-mcp-panel:layout") === "three", "manual choice not persisted");
-  });
-}
-
-// 没有 matchMedia 的环境（老宿主 / 非浏览器渲染）：退回三栏，别崩。
-{
-  reset();
-  const saved = sandbox.window.matchMedia;
-  delete sandbox.window.matchMedia;
-  const view = await mount();
-  check("没有 matchMedia 时退化成三栏，不报错", () => {
-    assert(view.section.props["data-layout"] === "three", "layout without matchMedia must stay three columns");
-    assert(findAll(view.section, (n) => n.type === "button" && n.props["data-layout-toggle"] === "true")[0], "layout toggle must stay reachable without matchMedia");
-  });
-  sandbox.window.matchMedia = saved;
-}
-
-// MCP 页的窄屏样式：主从单栏切换 + 网格折叠单列（Issue #71）。
-{
-  check("MCP 工作台在窄屏切换主从单栏并折叠多列网格", () => {
-    const cssText = styleTags.map((tag) => String(tag.textContent ?? "")).join(String.fromCharCode(10));
-    assert(cssText.includes("@media (max-width:860px){"), "MCP responsive breakpoint missing");
+    assert(cssText.includes("@media (max-width:860px){.SKW_sidebar{width:100%"), "Skills responsive breakpoint missing");
+    assert(cssText.includes(".SKW_mobileBack{display:flex}"), "Skills narrow back bar missing");
+    assert(cssText.includes("@media (max-width:860px){.MCP_sidebar"), "MCP responsive breakpoint missing");
     assert(cssText.includes(".MCP_mobileBack{display:flex}"), "MCP narrow back bar missing");
     assert(cssText.includes(".MCP_grid2,.MCP_grid3{grid-template-columns:minmax(0,1fr)}"), "MCP grid must collapse to single column on narrow screens");
-  });
-}
-
-// ── 8. 显示插件技能开关的记忆（Issue #59 附带问题）────────────────────────
-{
-  reset();
-  const checkboxOf = (node) => byClass(node, "SKV_pluginToggle")[0].props.children[0];
-  let view = await mount();
-  check("显示插件技能的复选框默认勾选", () => {
-    assert(checkboxOf(view.section).props.checked === true, "default must be checked");
-  });
-  checkboxOf(view.section).props.onChange({ target: { checked: false } });
-  view = paint(rpc);
-  check("取消勾选：插件技能立即隐藏并写进 localStorage（#59）", () => {
-    assert(checkboxOf(view.section).props.checked === false, "checkbox state did not change");
-    assert(store.get("dsh-skill-mcp-panel:show-plugin-skills") === "off", "偏好没写进 localStorage: " + store.get("dsh-skill-mcp-panel:show-plugin-skills"));
-    assert(!findAll(view.section, (n) => n.props["data-skill-name"] === "gamma").length, "plugin-provided skill must be hidden");
-  });
-  // 模拟重新打开面板：清掉 hook 槽位 = 重新挂载，但保留 localStorage。
-  slots.clear();
-  refs.clear();
-  effectRuns.clear();
-  view = await mount();
-  check("重新打开面板后仍是上次的勾选状态（#59）", () => {
-    assert(checkboxOf(view.section).props.checked === false, "remount lost the checkbox state");
-    assert(store.get("dsh-skill-mcp-panel:show-plugin-skills") === "off", "localStorage value was overwritten");
-    assert(!findAll(view.section, (n) => n.props["data-skill-name"] === "gamma").length, "hidden plugin skill came back after remount");
   });
 }
 
@@ -1392,16 +1104,17 @@ const renderChild = (element) => {
     setSkillEnabled: async (name) => { toggled.push(name); return { ok: true }; }
   };
   reset(customSkills, "skills");
-  const view = await mount(guardedFace);
-  const pluginCard = byClass(view.section, "SKV_card").find((c) => c.props["data-skill-name"] === "agent-experience");
-  check("pluginProvided custom 技能不渲染开关与删除按钮（#90/#97）", () => {
-    assert(pluginCard !== undefined, "agent-experience card missing");
-    assert(byClass(pluginCard, "SKV_traffic").length === 0, "pluginProvided skill must not show traffic toggle");
-    assert(byClass(pluginCard, "SKV_rowDelete").length === 0, "pluginProvided skill must not show delete button");
-    assert(byClass(pluginCard, "SKV_configTag").length === 1, "pluginProvided skill must show readonly tag");
+  let view = await mount(guardedFace);
+  const pluginRow = byClass(view.section, "SKW_row").find((r) => r.props["data-skill-name"] === "agent-experience");
+  check("pluginProvided custom 技能不渲染开关并标注插件只读（#90/#97）", () => {
+    assert(pluginRow !== undefined, "agent-experience row missing");
+    assert(findAll(pluginRow, (n) => n.type === "button" && n.props.role === "switch").length === 0, "pluginProvided skill must not show switch");
+    assert(textOf(byClass(pluginRow, "SKW_rowTag")[0]) === "插件", "pluginProvided skill must show 插件 tag");
   });
-  // 点全部开关：只能向可编辑技能发 RPC，绝不能动到 agent-experience。
-  const bulkBtn = byClass(view.section, "SKV_groupBulkBtn")[0];
+  // 通过「筛选与操作」里的全部启停按钮：只能向可编辑技能发 RPC，绝不能动到 agent-experience
+  findAll(view.section, (n) => n.type === "button" && n.props["aria-label"] === "筛选与操作")[0].props.onClick();
+  view = paint(guardedFace);
+  const bulkBtn = findAll(byClass(view.section, "SKW_popMenu")[0], (n) => n.type === "button" && (textOf(n).includes("全部停用") || textOf(n).includes("全部启用")))[0];
   bulkBtn.props.onClick();
   await flush();
   check("整组开关跳过 pluginProvided custom 技能（#90/#97）", () => {
@@ -1504,104 +1217,27 @@ const renderChild = (element) => {
   store.delete("dsh-skill-mcp-panel:last-tab");
 }
 
-// ── 18. #76 & #78：批量分组操作 / 中栏直接开关组 / 卡片拖拽分组与移工作区 ────
+// ── 18. #76：选中分组后展示内联整组启停与编辑分组入口 ──────────────────────
 {
-  const savedGroupPayloads = [];
   const toggledSkills = [];
-  const dragFace = {
+  const grpBulkFace = {
     ...rpc,
-    saveGroupSkill: async (payload) => { savedGroupPayloads.push(payload); return { groups: [{ id: "g1", name: "办公", scopes: { global: payload.names } }] }; },
     setSkillEnabled: async (name, enabled, scope) => { toggledSkills.push({ name, enabled, scope }); return { ok: true }; }
   };
   reset(skills, "skills");
-  let view = await mount(dragFace);
-
-  // 中栏组行内联开关 + ✎ 编辑入口 (#76)
-  const paneToggle = byClass(view.section, "SKV_paneGroupToggle")[0];
-  check("中栏分组行附带内联启停按钮（#76）", () => {
-    assert(paneToggle !== undefined, "SKV_paneGroupToggle missing");
-    assert(paneToggle.props.children === "0/1", "expected 0/1 count for 办公(beta disabled), got " + paneToggle.props.children);
+  let view = await mount(grpBulkFace);
+  const officeChip = byClass(byClass(view.section, "SKW_sideChips")[0], "SKW_chip").find((c) => textOf(c).startsWith("办公"));
+  officeChip.props.onClick();
+  view = paint(grpBulkFace);
+  const subBar = byClass(view.section, "SKW_sideSubBar")[0];
+  check("选中自定义分组后显示该组启停统计与一键启停/编辑分组入口（#76）", () => {
+    assert(subBar !== undefined, "SKW_sideSubBar missing for active group");
+    assert(textOf(subBar).includes("已启用 0/1"), "expected 0/1 enabled ratio, got " + textOf(subBar));
   });
-  paneToggle.props.onClick({ stopPropagation() {} });
+  findAll(subBar, (n) => n.type === "button" && textOf(n) === "全部启用")[0].props.onClick();
   await flush();
-  check("点击中栏内联启停按钮直接开关组内可编辑技能（#76）", () => {
-    assert(toggledSkills.some((t) => t.name === "beta" && t.enabled === true), "expected beta enabled via pane toggle");
-  });
-
-  // 批量模式「分组…」菜单 (#76)
-  byClass(view.section, "SKV_toolButton")[1].props.onClick();
-  view = await mount(dragFace);
-  const alphaRow = findAll(view.section, (n) => n.props["data-skill-name"] === "alpha")[0];
-  byClass(alphaRow, "SKV_rowText")[0].props.onClick();
-  view = await mount(dragFace);
-  const groupMenu = findAll(view.section, (n) => Array.isArray(n.props?.items) && n.props.anchor?.props?.children === "分组…")[0];
-  check("批量操作栏提供「分组…」菜单且包含新建及加减项（#76）", () => {
-    assert(groupMenu !== undefined, "batch group menu missing");
-    const labels = groupMenu.props.items.map((item) => item.label);
-    assert(labels.some((l) => l.includes("新建分组")) && labels.some((l) => l.includes("添加到「办公」")), "unexpected items: " + JSON.stringify(labels));
-  });
-  groupMenu.props.onSelect("add:g1");
-  await flush();
-  check("批量选择「添加到「办公」」调用 saveGroupSkill 合并成员（#76）", () => {
-    assert(savedGroupPayloads.some((p) => p.id === "g1" && p.names.includes("alpha") && p.names.includes("beta")), "expected alpha+beta saved");
-  });
-
-  // 内部拖拽：不触发文件导入蒙层；拖到中栏分组写入分组；拖到左轨工作区移动并跳过只读（#78）
-  reset(skills, "skills");
-  batchCalls.length = 0;
-  savedGroupPayloads.length = 0;
-  view = await mount(dragFace);
-  const alphaCard = findAll(view.section, (n) => n.props["data-skill-name"] === "alpha")[0];
-  check("技能卡片开启 draggable 拖拽（#78）", () => {
-    assert(alphaCard.props.draggable === true, "card must be draggable");
-  });
-  alphaCard.props.onDragStart({ dataTransfer: { effectAllowed: "", setData() {} } });
-  view = await mount(dragFace);
-  view.section.props.onDragOver({ preventDefault() {}, dataTransfer: {} });
-  view = await mount(dragFace);
-  check("内部拖卡时根容器 onDragOver 不激活文件导入拖放区（#78）", () => {
-    assert(byClass(view.section, "SKV_dropHint").length === 0, "file drop hint must stay hidden during internal card drag");
-  });
-  const groupRow = byClass(view.section, "SKV_paneRow").find((r) => byClass(r, "SKV_paneGroupToggle").length > 0);
-  groupRow.props.onDrop({ preventDefault() {}, stopPropagation() {} });
-  await flush();
-  check("拖放技能卡片到中栏分组将技能加入该分组（#78）", () => {
-    assert(savedGroupPayloads.some((p) => p.id === "g1" && p.names.includes("alpha")), "drop on group should add alpha");
-  });
-
-  // 拖到左轨非当前工作区：移动可编辑技能，跳过只读 pluginProvided 技能
-  reset(skills, "skills");
-  batchCalls.length = 0;
-  view = await mount(dragFace);
-  const editableCard = findAll(view.section, (n) => n.props["data-skill-name"] === "alpha")[0];
-  editableCard.props.onDragStart({ dataTransfer: { effectAllowed: "", setData() {} } });
-  view = await mount(dragFace);
-  const wsOneRail = byClass(view.section, "SKV_railItem").find((n) => n.props.children[0].props.children === "one");
-  wsOneRail.props.onDragOver({ preventDefault() {} });
-  view = await mount(dragFace);
-  const hoveredRail = byClass(view.section, "SKV_railItem").find((n) => n.props.children[0].props.children === "one");
-  check("拖拽经过其他工作区显示放置高亮（#78）", () => {
-    assert(hoveredRail.props["data-drop-hover"] === "true", "rail item must highlight on dragover");
-  });
-  hoveredRail.props.onDrop({ preventDefault() {}, stopPropagation() {} });
-  await flush();
-  check("拖放可编辑技能卡片到目标工作区调用 batchMigrateSkill move（#78）", () => {
-    assert(batchCalls.some((b) => b.mode === "move" && b.targets[0] === "C:/proj/one" && b.names.includes("alpha")), "drop on rail should move alpha");
-  });
-
-  batchCalls.length = 0;
-  view = await mount(dragFace);
-  const pluginCard = findAll(view.section, (n) => n.props["data-skill-name"] === "gamma")[0];
-  pluginCard.props.onDragStart({ dataTransfer: { effectAllowed: "", setData() {} } });
-  view = await mount(dragFace);
-  const wsTwoRail = byClass(view.section, "SKV_railItem").find((n) => n.props.children[0].props.children === "two");
-  wsTwoRail.props.onDrop({ preventDefault() {}, stopPropagation() {} });
-  await flush();
-  view = await mount(dragFace);
-  check("拖放只读技能到其他工作区时给出提示并跳过（#78）", () => {
-    assert(batchCalls.length === 0, "read-only skill must not call batchMigrateSkill");
-    const toast = byClass(view.section, "SKV_toastText")[0];
-    assert(toast && String(toast.props.children).includes("只读"), "expected read-only toast, got " + toast?.props?.children);
+  check("点击分组快捷启停按钮直接开关组内可编辑技能（#76）", () => {
+    assert(toggledSkills.some((t) => t.name === "beta" && t.enabled === true), "expected beta enabled via group sub-bar");
   });
 }
 
