@@ -124,7 +124,7 @@ The panel works exactly like the host's built-in Plugins page: a single **Skill 
 
 ### DSH version compatibility
 
-Only **DSH `0.2.x`** is supported (`^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0`, matching `0.2.0-rc`, `0.2.1-*`, `0.2.2-*`, `0.2.3-alpha/rc`, and stable `0.2.x` releases under both strict pnpm semver and DSH's `includePrerelease` check; `@deepseek-ai/cordis` is widened to `^4.0.1 || ^4.2.0-0`). DSH checks this declaration at install time and startup, refusing to load on mismatch rather than breaking silently.
+Supports **DSH `0.2.x` and `0.3.x`** (`^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-0 || ^0.3.1-0 || ^0.3.2-0 || ^0.3.3-0`, matching `0.2.x` and `0.3.x` alpha/rc prereleases as well as stable releases under both strict pnpm semver and DSH's `includePrerelease` check; `@deepseek-ai/cordis` is widened to `^4.0.1 || ^4.2.0-0`). DSH checks this declaration at install time and startup, refusing to load on mismatch rather than breaking silently.
 
 If you really need it on an older host, grant the exemption the host prints:
 
@@ -255,6 +255,7 @@ dsh plugin --profile web remove dsh-skill-mcp-panel
 
 Only version notes that **change how you use the plugin**; see [Releases](https://github.com/Fishquito7/dsh-skill-mcp-panel/releases) for the full history.
 
+- **v2.4.1** — **DSH `0.3.x` Compatibility** (thanks to [@universe-st](https://github.com/universe-st) for PR [#109](https://github.com/Fishquito7/dsh-skill-mcp-panel/pull/109)): widened `@deepseek-ai/dsh` and `@deepseek-ai/dsh-typert-protocol` peer ranges with `^0.3.0-0 || ^0.3.1-0 || ^0.3.2-0 || ^0.3.3-0` so DSH `0.3.0-rc.1`, subsequent `0.3.x` prereleases, and stable `0.3.x` releases pass both DSH's compatibility gate and strict pnpm semver resolution while keeping `<0.4.0-0` as the upper bound. No runtime behavior changed (`0.3.0` only removed experimental `client-ui-rewind`, which this plugin does not use).
 - **v2.4.0** — **Full MCP & Skills Master-Detail Rebuild + Official `dsh-mcp-manager` Hosting + DSH `0.2.3` Prerelease Compatibility** (thanks to [@soul-cat](https://github.com/soul-cat) for PR [#100](https://github.com/Fishquito7/dsh-skill-mcp-panel/pull/100)):
   - **Unified Official MCP Hosting & Backend Overhaul (#106 / #104 / #102 / #105 / #84)**: full support for DSH 0.2.2+ `@deepseek-ai/dsh-mcp-manager` (`config.servers` via `ctx.settings`, live status, `probe()`, per-server hot restart, and read-only plugin-registered servers); new MCP servers default to official manager hosting, with an automatic top-level **Migrate all to official manager** banner whenever legacy `cordis.patch.yml` client entries remain; adds DSH 0.2.3 `on-demand` `toolLoading` + `catalogDescriptionMaxLength`, native OAuth (with one-click migration from legacy OAuth, 3-step progress, and cancel), `on-demand` `load_tools` filter enforcement, and `$DSH_HOME/cordis.patch.yml` home-layer visibility and management.
   - **MCP Frontend Master-Detail Workbench**: clean left directory paired with right-pane `Configure` / `Tools` / `YAML` tabs, plus a Creation Studio with one-click `mcpServers` JSON import, structured KV editors, and pre-create connection probing.
