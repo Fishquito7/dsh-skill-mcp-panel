@@ -121,7 +121,7 @@ DSH 插件：把**技能**与 **MCP 服务器**的管理搬进 DSH Web 的主页
 
 ### DSH 版本兼容
 
-只支持 **DSH `0.2.x`**（peer 声明 `^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0`，同时覆盖 `0.2.0-rc` / `0.2.1-*` / `0.2.2-*` / `0.2.3-alpha/rc` 与正式版；`@deepseek-ai/cordis` 同步放宽至 `^4.0.1 || ^4.2.0-0`）。DSH 会在安装时和 profile 启动时校验这条声明，不满足就拒绝加载并打印精确豁免命令——不会静默崩。
+支持 **DSH `0.2.x` 与 `0.3.x`**（peer 声明 `^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-0`，同时覆盖 `0.2.0-rc` / `0.2.1-*` / `0.2.2-*` / `0.2.3-alpha/rc` / `0.3.0-alpha/rc` 与正式版；`@deepseek-ai/cordis` 同步放宽至 `^4.0.1 || ^4.2.0-0`）。DSH 会在安装时和 profile 启动时校验这条声明，不满足就拒绝加载并打印精确豁免命令——不会静默崩。
 
 确需在老宿主上使用，用宿主打印的精确版本豁免：
 
@@ -266,6 +266,7 @@ dsh plugin --profile web remove dsh-skill-mcp-panel
 
 只列**会改变使用方式**的版本要点；完整改动见 [Releases](https://github.com/Fishquito7/dsh-skill-mcp-panel/releases)。
 
+- **v2.4.1** —— **兼容 DSH `0.3.x`**：`@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-typert-protocol` 的 peer 范围各加一条 `^0.3.0-0`。DSH `0.3.0-rc.1` 起上界 `0.3.0-0` 会拒绝整行加载（插件页显示「与当前 DSH 版本不兼容」），本版只放宽声明，未改动任何运行时逻辑；`0.3.0` 相对 `0.2.3` 的破坏性变更是移除实验性 `client-ui-rewind`（本插件未使用），`mcp-manager` / `mcp-client` / `typert-protocol` / `skill-filesystem` 四个依赖包在 `0.3.0-rc.1` 中均保留且接口未变。
 - **v2.4.0** —— **MCP 与技能双面板彻底重构 + 官方 `dsh-mcp-manager` 统一托管 + DSH `0.2.3` 全系兼容**（感谢 [@soul-cat](https://github.com/soul-cat) 在 PR [#100](https://github.com/Fishquito7/dsh-skill-mcp-panel/pull/100) 中的贡献）：
   - **MCP 后端与托管统一（#106 / #104 / #102 / #105 / #84）**：全面接入 DSH 0.2.2+ 官方 `@deepseek-ai/dsh-mcp-manager`（通过 `ctx.settings` 读写 `config.servers`、实时状态、`probe()` 探测与单服热重启，展示插件只读注册项）；新建 MCP 统一由官方 manager 托管，若检测到 profile 或 `$DSH_HOME` 的 `cordis.patch.yml` 仍有旧版 `dsh-mcp-client` 行，顶部自动出现**「一键迁移到官方托管」**按钮；完整支持 DSH 0.2.3 按需加载（`toolLoading: "on-demand"` + `catalogDescriptionMaxLength`）与原生 OAuth（支持一键从旧 OAuth 升级及三步授权进度与取消）；`tool-filter` 针对 `on-demand` 服务器收口到 `mcp__<server>__load_tools` 加载器边界防绕过；同时支持读取与管理 `$DSH_HOME/cordis.patch.yml` 全局层配置。
   - **MCP 前端重构为「主从双栏工作台」**：左侧简洁目录（状态灯 + 服务器名 + 启停开关 + 搜索与分组芯片），右侧独立 `配置` / `工具权限` / `YAML 配置` 三个页签（彻底移除旧卡片内联展开抽屉、模态表单与「原文」字样）；新建工作台支持粘贴标准 `mcpServers` JSON 一键导入、结构化 KV 编辑器与创建前测试连接。
