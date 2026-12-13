@@ -19,6 +19,8 @@ export const PANEL_MCP_BLOCK_BEGIN = "# >>> dsh-skill-mcp-panel:mcp:begin";
 export const PANEL_MCP_BLOCK_END = "# <<< dsh-skill-mcp-panel:mcp:end";
 export const MCP_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-client";
 export const MCP_MANAGER_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-manager";
+export const MCP_MANAGER_SERVER_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-manager/server";
+export const MCP_SERVER_ROW_ID_PREFIX = "mcp-server-";
 export const MANAGED_ROW_ID_PREFIX = "panel-mcp-";
 
 /**
@@ -280,6 +282,51 @@ export function listManagerPatchServers(raw: string): Array<{ entryId?: string; 
     }
   }
   return out;
+}
+
+/**
+ * 离线解析 patch 文件里属于官方连接器格式 `@deepseek-ai/dsh-mcp-manager/server` 的行，
+ * 并按顺序叠加同 id 的顶层覆写（如 `disabled` / `config`）。
+ * 供 CLI 或无 configEditor 场景识别官方连接器写入的 MCP 服务器（Issue #110）。
+ */
+export function listManagerServerPatchRows(raw: string): PatchRow[] {
+  const doc = parseDocument(raw, { logLevel: "silent", customTags: YAML_CUSTOM_TAGS });
+  if (doc.errors.length > 0) return [];
+  const parsed = doc.toJS();
+  if (!Array.isArray(parsed)) return [];
+  const rows: PatchRow[] = [];
+  const byId = new Map<string, PatchRow>();
+  for (const entry of parsed) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    if (Array.isArray(record.insert)) {
+      for (const member of record.insert) {
+        const row = rowFromValue(member);
+        if (row !== undefined && row.name === MCP_MANAGER_SERVER_PLUGIN_NAME) {
+          rows.push(row);
+          if (typeof row.id === "string" && row.id !== "") byId.set(row.id, row);
+        }
+      }
+      continue;
+    }
+    const row = rowFromValue(record);
+    if (row === undefined) continue;
+    if (row.name === MCP_MANAGER_SERVER_PLUGIN_NAME) {
+      const existing = typeof row.id === "string" ? byId.get(row.id) : undefined;
+      if (existing !== undefined) {
+        if ("disabled" in row) existing.disabled = row.disabled;
+        if (row.config !== undefined) existing.config = row.config;
+      } else {
+        rows.push(row);
+        if (typeof row.id === "string" && row.id !== "") byId.set(row.id, row);
+      }
+    } else if (row.name === undefined && typeof row.id === "string" && byId.has(row.id)) {
+      const existing = byId.get(row.id)!;
+      if ("disabled" in row) existing.disabled = row.disabled;
+      if (row.config !== undefined) existing.config = row.config;
+    }
+  }
+  return rows;
 }
 
 /**

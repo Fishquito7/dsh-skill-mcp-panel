@@ -20,7 +20,7 @@ import {
 import { deleteMcpGroup, loadMcpGroups, upsertMcpGroup } from "./groups.js";
 import { loadOAuthStore } from "../oauth.js";
 import type { OAuthRefreshScheduler } from "../oauth-scheduler.js";
-import { MCP_PLUGIN_NAME, isManagedRow, type PatchRow } from "../patch-editor.js";
+import { MCP_MANAGER_SERVER_PLUGIN_NAME, MCP_PLUGIN_NAME, isManagedRow, type PatchRow } from "../patch-editor.js";
 import {
   describeSchemaError,
   loaderToolNameFor,
@@ -32,11 +32,12 @@ import {
   type McpServerSource,
   type McpToolLoading
 } from "./model.js";
-import { clientRowToManagerEntry } from "./manager-model.js";
+import { clientRowToManagerEntry, clientRowToServerRowConfig } from "./manager-model.js";
 import { ClientSource } from "./client-source.js";
 import { ManagerSource } from "./manager-source.js";
 import { McpOAuthService } from "./oauth-service.js";
 import { locatorOfRow, resolvePatchRow } from "./rows.js";
+import { listKnownTools } from "./status.js";
 import {
   mcpGroupDeletePayloadSchema,
   mcpGroupSavePayloadSchema,
@@ -219,6 +220,7 @@ export class McpManagerGateway extends TypertRemoteService {
     layer?: McpPatchLayer;
   }): McpServerSource {
     if (ref.source !== undefined) return ref.source;
+    if (ref.entryId !== undefined && this.managerSource.hasServerRowById(ref.entryId)) return "manager";
     if (ref.entryId !== undefined || ref.layer !== undefined) return "client";
     if (ref.serverName !== undefined && this.managerSource.hasServer(ref.serverName)) return "manager";
     return "client";
@@ -247,7 +249,9 @@ export class McpManagerGateway extends TypertRemoteService {
       loadOAuthStore(this.dshHomeOf()).catch(() => ({} as Record<string, any>))
     ]);
 
-    const profileForeign = summary.profile.foreign.entries.filter((entry) => entry.name !== MCP_PLUGIN_NAME);
+    const profileForeign = summary.profile.foreign.entries.filter(
+      (entry) => entry.name !== MCP_PLUGIN_NAME && entry.name !== MCP_MANAGER_SERVER_PLUGIN_NAME
+    );
     const patch = {
       path: summary.profile.path,
       ok: summary.profile.ok,
@@ -323,7 +327,8 @@ export class McpManagerGateway extends TypertRemoteService {
             input,
             payload.previousServerName ?? input.serverName,
             clientNames,
-            (key) => this.oauthService.readNativeGrantHint(key)
+            (key) => this.oauthService.readNativeGrantHint(key),
+            payload.previousEntryId
           )
         : await this.managerSource.create(
             input,
@@ -353,7 +358,7 @@ export class McpManagerGateway extends TypertRemoteService {
     const source = this.resolveTargetSource(payload);
     const result =
       source === "manager"
-        ? await this.managerSource.remove(payload.serverName)
+        ? await this.managerSource.remove(payload.serverName, payload.entryId)
         : await this.clientSource.remove({
             serverName: payload.serverName,
             entryId: payload.entryId,
@@ -368,8 +373,11 @@ export class McpManagerGateway extends TypertRemoteService {
     const source = this.resolveTargetSource(payload);
     const result =
       source === "manager"
-        ? await this.managerSource.setEnabled(payload.serverName, payload.enabled, (key) =>
-            this.oauthService.readNativeGrantHint(key)
+        ? await this.managerSource.setEnabled(
+            payload.serverName,
+            payload.enabled,
+            (key) => this.oauthService.readNativeGrantHint(key),
+            payload.entryId
           )
         : await this.clientSource.setEnabled(
             { serverName: payload.serverName, entryId: payload.entryId, layer: payload.layer },
@@ -387,13 +395,15 @@ export class McpManagerGateway extends TypertRemoteService {
     if (source !== "manager") {
       throw new Error("只有 dsh-mcp-manager 托管的服务器支持一键重启（独立 mcp-client 行可通过停用再启用重连）");
     }
-    const server = await this.managerSource.restart(payload.serverName, (key) =>
-      this.oauthService.readNativeGrantHint(key)
+    const server = await this.managerSource.restart(
+      payload.serverName,
+      (key) => this.oauthService.readNativeGrantHint(key),
+      payload.entryId
     );
     return stripUndefined({ ok: true, server });
   }
 
-  /** 一键迁移：单条/批量 cordis.patch.yml client 行 → 官方 dsh-mcp-manager，或旧版 OAuth → DSH 0.2.3 原生 OAuth。 */
+  /** 一键迁移：单条/批量 cordis.patch.yml client 行或 config.servers → 官方托管 / 官方连接器行，或旧版 OAuth → 原生 OAuth。 */
   async migrate(rawPayload: unknown) {
     const payload = parseWirePayload(mcpMigratePayloadSchema, rawPayload, "迁移参数无效");
     if (payload.action === "oauth-to-native") {
@@ -415,6 +425,68 @@ export class McpManagerGateway extends TypertRemoteService {
       throw new Error("当前宿主未启用可写的官方 dsh-mcp-manager，无法迁移");
     }
 
+    if (payload.action === "all-to-server-row") {
+      if (!caps.managerSupportsServerRows) {
+        throw new Error("当前宿主不支持官方连接器 @deepseek-ai/dsh-mcp-manager/server 行（需 DSH 0.3.0+）");
+      }
+      const snap = this.managerSource.snapshot();
+      const names = snap !== undefined ? Object.keys(snap.entries) : [];
+      if (names.length === 0) {
+        return {
+          ok: true,
+          migrated: [],
+          failed: [],
+          message: "没有需要同步到官方连接器格式的 config.servers 条目"
+        };
+      }
+      const migrated: string[] = [];
+      const failed: Array<{ serverName: string; layer?: McpPatchLayer; entryId?: string; error: string }> = [];
+      for (const name of names) {
+        try {
+          await this.managerSource.migrateDictEntryToServerRow(name, (key) =>
+            this.oauthService.readNativeGrantHint(key)
+          );
+          migrated.push(name);
+        } catch (err) {
+          failed.push({
+            serverName: name,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      }
+      if (migrated.length > 0) this.notifyConfigChanged();
+      const message =
+        failed.length === 0
+          ? "已将 " + migrated.length + " 台 MCP 服务器同步为官方连接器格式"
+          : migrated.length > 0
+            ? "已同步 " + migrated.length + " 台为官方连接器格式，另有 " + failed.length + " 台未能自动同步（原配置已保留）"
+            : "同步未完成：" + failed.length + " 台未能转换为官方连接器格式（原配置已保留）";
+      return {
+        ok: failed.length === 0,
+        migrated,
+        failed,
+        message
+      };
+    }
+
+    if (payload.action === "to-server-row") {
+      if (!caps.managerSupportsServerRows) {
+        throw new Error("当前宿主不支持官方连接器 @deepseek-ai/dsh-mcp-manager/server 行（需 DSH 0.3.0+）");
+      }
+      if (typeof payload.serverName !== "string" || payload.serverName === "") {
+        throw new Error("迁移参数无效：缺少 serverName");
+      }
+      const written = await this.managerSource.migrateDictEntryToServerRow(payload.serverName, (key) =>
+        this.oauthService.readNativeGrantHint(key)
+      );
+      this.notifyConfigChanged();
+      return {
+        ok: true,
+        server: written.server,
+        message: '已将 "' + payload.serverName + '" 同步为官方连接器格式'
+      };
+    }
+
     if (payload.action === "all-to-manager") {
       const summary = await this.clientSource.readAll();
       if (summary.rows.length === 0) {
@@ -427,24 +499,41 @@ export class McpManagerGateway extends TypertRemoteService {
       }
       const migrated: string[] = [];
       const failed: Array<{ serverName: string; layer?: McpPatchLayer; entryId?: string; error: string }> = [];
+      const targetLabel = caps.managerSupportsServerRows ? "官方连接器托管" : "官方 dsh-mcp-manager";
       for (const located of summary.rows) {
         const entryId = typeof located.row.id === "string" ? located.row.id : undefined;
         const fallbackName = serverNameOfRow(located.row) ?? entryId ?? "unknown";
         try {
-          const { name, entry } = clientRowToManagerEntry(located.row, {
-            supportsToolLoading: caps.managerSupportsToolLoading,
-            supportsNativeOAuth: caps.managerSupportsNativeOAuth
-          });
-          // 先原子写入官方 manager（通过官方校验），成功后再删旧 client 行，失败绝不丢配置
-          await this.managerSource.migrateEntry(name, entry, (key) =>
-            this.oauthService.readNativeGrantHint(key)
-          );
-          await this.clientSource.remove({
-            serverName: name,
-            entryId,
-            layer: located.layer
-          });
-          migrated.push(name);
+          if (caps.managerSupportsServerRows) {
+            const { name, config, enabled } = clientRowToServerRowConfig(located.row, {
+              supportsToolLoading: caps.managerSupportsToolLoading,
+              supportsNativeOAuth: caps.managerSupportsNativeOAuth
+            });
+            await this.managerSource.migrateToServerRow(name, config, enabled, (key) =>
+              this.oauthService.readNativeGrantHint(key)
+            );
+            await this.clientSource.remove({
+              serverName: name,
+              entryId,
+              layer: located.layer
+            });
+            migrated.push(name);
+          } else {
+            const { name, entry } = clientRowToManagerEntry(located.row, {
+              supportsToolLoading: caps.managerSupportsToolLoading,
+              supportsNativeOAuth: caps.managerSupportsNativeOAuth
+            });
+            // 先原子写入官方 manager（通过官方校验），成功后再删旧 client 行，失败绝不丢配置
+            await this.managerSource.migrateEntry(name, entry, (key) =>
+              this.oauthService.readNativeGrantHint(key)
+            );
+            await this.clientSource.remove({
+              serverName: name,
+              entryId,
+              layer: located.layer
+            });
+            migrated.push(name);
+          }
         } catch (err) {
           failed.push(
             stripUndefined({
@@ -459,9 +548,9 @@ export class McpManagerGateway extends TypertRemoteService {
       if (migrated.length > 0) this.notifyConfigChanged();
       const message =
         failed.length === 0
-          ? "已一键将 " + migrated.length + " 台 MCP 服务器迁移到官方 dsh-mcp-manager"
+          ? "已一键将 " + migrated.length + " 台 MCP 服务器迁移到" + targetLabel
           : migrated.length > 0
-            ? "已迁移 " + migrated.length + " 台到官方 dsh-mcp-manager，另有 " + failed.length + " 台需手动处理（原配置已保留）"
+            ? "已迁移 " + migrated.length + " 台到" + targetLabel + "，另有 " + failed.length + " 台需手动处理（原配置已保留）"
             : "迁移未完成：" + failed.length + " 台配置与官方格式不兼容或重名（原配置已保留）";
       return {
         ok: failed.length === 0,
@@ -480,6 +569,26 @@ export class McpManagerGateway extends TypertRemoteService {
       entryId: payload.entryId,
       layer: payload.layer
     });
+    if (caps.managerSupportsServerRows) {
+      const { name, config, enabled } = clientRowToServerRowConfig(target.row, {
+        supportsToolLoading: caps.managerSupportsToolLoading,
+        supportsNativeOAuth: caps.managerSupportsNativeOAuth
+      });
+      const written = await this.managerSource.migrateToServerRow(name, config, enabled, (key) =>
+        this.oauthService.readNativeGrantHint(key)
+      );
+      await this.clientSource.remove({
+        serverName: name,
+        entryId: typeof target.row.id === "string" ? target.row.id : undefined,
+        layer: target.layer
+      });
+      this.notifyConfigChanged();
+      return {
+        ok: true,
+        server: written.server,
+        message: '已将 "' + name + '" 迁移到官方连接器托管'
+      };
+    }
     const { name, entry } = clientRowToManagerEntry(target.row, {
       supportsToolLoading: caps.managerSupportsToolLoading,
       supportsNativeOAuth: caps.managerSupportsNativeOAuth
@@ -505,7 +614,7 @@ export class McpManagerGateway extends TypertRemoteService {
     const payload = parseWirePayload(mcpRawReadPayloadSchema, rawPayload, "原文参数无效");
     const source = this.resolveTargetSource(payload);
     if (source === "manager") {
-      return this.managerSource.readRaw(payload.serverName);
+      return this.managerSource.readRaw(payload.serverName, payload.entryId);
     }
     return this.clientSource.readRaw({
       serverName: payload.serverName,
@@ -519,8 +628,12 @@ export class McpManagerGateway extends TypertRemoteService {
     const source = this.resolveTargetSource(payload);
     if (source === "manager") {
       const clientNames = await this.clientSource.allServerNames();
-      const result = await this.managerSource.writeRaw(payload.serverName, payload.text, clientNames, (key) =>
-        this.oauthService.readNativeGrantHint(key)
+      const result = await this.managerSource.writeRaw(
+        payload.serverName,
+        payload.text,
+        clientNames,
+        (key) => this.oauthService.readNativeGrantHint(key),
+        payload.entryId
       );
       this.notifyConfigChanged();
       return result;
@@ -559,9 +672,9 @@ export class McpManagerGateway extends TypertRemoteService {
       const ref = payload as { serverName: string; entryId?: string; source?: McpServerSource; layer?: McpPatchLayer };
       const source = this.resolveTargetSource(ref);
       if (source === "manager") {
-        const official = await this.managerSource.probe(ref.serverName);
+        const official = await this.managerSource.probe(ref.serverName, ref.entryId);
         if (official !== undefined) return official;
-        const fallbackInput = this.managerSource.entryToProbeInput(ref.serverName);
+        const fallbackInput = this.managerSource.entryToProbeInput(ref.serverName, ref.entryId);
         if (fallbackInput !== undefined) return probeMcpServer(fallbackInput, opts);
         return { ok: false, tools: [], error: '无法探针测试 manager 服务器 "' + ref.serverName + '"' };
       }
@@ -582,15 +695,9 @@ export class McpManagerGateway extends TypertRemoteService {
   serverToolRows(serverName: string) {
     const prefix = "mcp__" + serverName + "__";
     const rows: any[] = [];
-    try {
-      const view = this.C.tools.view(undefined);
-      for (const name of view.knownNames ?? []) {
-        if (typeof name !== "string" || !name.startsWith(prefix)) continue;
-        const definition = typeof view.visible?.get === "function" ? view.visible.get(name) : undefined;
-        rows.push(stripUndefined({ name, description: typeof definition?.description === "string" ? definition.description : undefined }));
-      }
-    } catch {
-      // 工具注册表不可用：当作「一个都不知道」，界面显示未连接。
+    for (const tool of listKnownTools(this.C)) {
+      if (!tool.name.startsWith(prefix)) continue;
+      rows.push(stripUndefined({ name: tool.name, description: tool.description }));
     }
     rows.sort((a, b) => a.name.localeCompare(b.name));
     return rows;

@@ -4683,6 +4683,8 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         stateStopped: "已停用",
                         stateUnknown: "状态未知",
                         sourceManager: "manager",
+                        sourceServerRow: "官方连接器",
+                        sourceInherited: "继承",
                         sourceProfile: "Profile 层",
                         sourceHome: "全局层",
                         sourcePlugin: "插件只读",
@@ -4716,6 +4718,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         // 新建向导
                         createTitle: "新建 MCP 服务器",
                         createManagedBadge: "官方 dsh-mcp-manager 托管",
+                        createConnectorsBadge: "同步官方连接器 · dsh-mcp-manager/server",
                         createLegacyFallbackBadge: "兼容模式 · cordis.patch.yml",
                         createModeForm: "向导配置",
                         createModeJson: "粘贴 JSON 导入",
@@ -4857,15 +4860,23 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         targetClientDesc: "传统独立插件行 · 支持 !!js 表达式与自定义补丁字段",
                         storageLocationLabel: "当前存储位置",
                         storageManagerDesc: "由官方 @deepseek-ai/dsh-mcp-manager 在 config.servers 中托管。",
+                        storageServerRowDesc: "以官方连接器格式（@deepseek-ai/dsh-mcp-manager/server）保存，与 DSH「连接器」页双向同步。",
+                        storageServerRowInheritedDesc: "由 bundle 或全局层继承的官方连接器行，可原地编辑或停用，不能直接删除。",
                         storageProfileDesc: "位于当前 Profile 的 cordis.patch.yml 中（独立 @deepseek-ai/dsh-mcp-client 行）。",
                         storageHomeDesc: "位于全局层 $DSH_HOME/cordis.patch.yml 中（跨 Profile 共享的独立行）。",
                         migrateToManagerTitle: "可迁移至官方 dsh-mcp-manager",
                         migrateToManagerDesc: "迁移后可享受统一状态监控、单服重启与官方探针；仅当迁移校验通过后才删除原行。",
                         migrateToManager: "迁移到 dsh-mcp-manager",
+                        migrateToServerRowTitle: "同步到官方连接器格式",
+                        migrateToServerRowDesc: "转换为官方 @deepseek-ai/dsh-mcp-manager/server 行后，本面板与 DSH 官方「连接器」页将同时可见且双向同步。",
+                        migrateToServerRowBtn: "同步到官方连接器",
                         migrating: "正在迁移…",
                         migrateAllTitle: "检测到 {count} 台位于 cordis.patch.yml 的旧版 MCP 服务器",
+                        migrateAllConnectorsTitle: "检测到 {count} 台未同步到官方连接器的 MCP 服务器",
                         migrateAllDesc: "现已统一由官方 dsh-mcp-manager 托管（支持实时状态、单服重启与原生 OAuth），可一键迁移 {list}。",
+                        migrateAllConnectorsDesc: "现已同步 DSH 0.3.0 官方连接器格式（@deepseek-ai/dsh-mcp-manager/server），迁移后在两侧面板均可见：{list}。",
                         migrateAllBtn: "一键迁移到官方托管",
+                        migrateAllConnectorsBtn: "一键同步到官方连接器",
                         migrateAllBusy: "正在一键迁移…",
                         migrateAllDone: "已将 {count} 台 MCP 服务器迁移到官方 dsh-mcp-manager。",
                         migrateAllPartial: "已迁移 {ok} 台，另有 {fail} 台未能自动迁移（原配置已保留）：",
@@ -4994,6 +5005,8 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         stateStopped: "Stopped",
                         stateUnknown: "Unknown",
                         sourceManager: "manager",
+                        sourceServerRow: "Connectors",
+                        sourceInherited: "Inherited",
                         sourceProfile: "Profile",
                         sourceHome: "Global",
                         sourcePlugin: "Plugin",
@@ -5023,6 +5036,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         overviewGoTools: "Manage tool access",
                         createTitle: "New MCP Server",
                         createManagedBadge: "Managed by official dsh-mcp-manager",
+                        createConnectorsBadge: "Synced with Official Connectors",
                         createLegacyFallbackBadge: "Compat mode · cordis.patch.yml",
                         createModeForm: "Guided setup",
                         createModeJson: "Paste JSON",
@@ -5156,15 +5170,23 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         targetClientDesc: "Traditional plugin row · Supports !!js expressions and custom patch fields",
                         storageLocationLabel: "Storage location",
                         storageManagerDesc: "Managed by official @deepseek-ai/dsh-mcp-manager in config.servers.",
+                        storageServerRowDesc: "Stored in official Connectors format (@deepseek-ai/dsh-mcp-manager/server), synced bidirectionally with DSH Connectors.",
+                        storageServerRowInheritedDesc: "Inherited from a bundle or global layer; can be edited or disabled, but cannot be deleted here.",
                         storageProfileDesc: "Stored in this Profile's cordis.patch.yml as a standalone @deepseek-ai/dsh-mcp-client row.",
                         storageHomeDesc: "Stored in global $DSH_HOME/cordis.patch.yml (shared across profiles).",
                         migrateToManagerTitle: "Migrate to official dsh-mcp-manager",
                         migrateToManagerDesc: "Gain live status monitoring, per-server restart, and native probes. The old row is removed only after migration succeeds.",
                         migrateToManager: "Migrate to dsh-mcp-manager",
+                        migrateToServerRowTitle: "Sync to Official Connectors format",
+                        migrateToServerRowDesc: "Convert to an official @deepseek-ai/dsh-mcp-manager/server row so it appears in both this panel and DSH Connectors.",
+                        migrateToServerRowBtn: "Sync to Connectors",
                         migrating: "Migrating…",
                         migrateAllTitle: "Detected {count} legacy MCP server(s) in cordis.patch.yml",
+                        migrateAllConnectorsTitle: "Detected {count} MCP server(s) not yet synced to Official Connectors",
                         migrateAllDesc: "MCP servers are now unified under official dsh-mcp-manager (live status, restart, native OAuth). Migrate {list} in one click.",
+                        migrateAllConnectorsDesc: "Now synced with DSH 0.3.0 Official Connectors (@deepseek-ai/dsh-mcp-manager/server). Migrate {list} so both panels see them.",
                         migrateAllBtn: "Migrate all to official manager",
+                        migrateAllConnectorsBtn: "Sync all to Connectors",
                         migrateAllBusy: "Migrating all…",
                         migrateAllDone: "Migrated {count} MCP server(s) to official dsh-mcp-manager.",
                         migrateAllPartial: "Migrated {ok}, with {fail} server(s) preserved in cordis.patch.yml:",
@@ -6126,6 +6148,10 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         const capabilities = data?.capabilities ?? null;
                         const defaultTarget = capabilities?.managerWritable === true ? "manager" : "client";
                         const legacyPatchServers = servers.filter((srv) => safeUsableServer(srv) && (srv.source ?? "client") !== "manager");
+                        const dictManagerServers = capabilities?.managerSupportsServerRows === true
+                                ? servers.filter((srv) => safeUsableServer(srv) && srv.source === "manager" && srv.managerKind === "servers-map")
+                                : [];
+                        const pendingMigrateServers = [...legacyPatchServers, ...dictManagerServers];
 
                         // 自动保持选中有效服务器
                         const selectedServer = mode === "inspect"
@@ -6306,6 +6332,11 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 
                         const sourceLabelOf = (srv) => {
                                 if (srv?.registeredByPlugin === true) return t("sourcePlugin");
+                                if (srv?.managerKind === "server-row") {
+                                        return srv?.inherited === true
+                                                ? t("sourceServerRow") + " · " + t("sourceInherited")
+                                                : t("sourceServerRow");
+                                }
                                 if (srv?.source === "manager") return t("sourceManager");
                                 if (srv?.layer === "home") return t("sourceHome");
                                 return t("sourceProfile");
@@ -6527,7 +6558,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                         };
 
                         // 迁移操作（client -> manager 或 legacy OAuth -> native OAuth）
-                        const runMigrate = async (action: "to-manager" | "oauth-to-native") => {
+                        const runMigrate = async (action: "to-manager" | "to-server-row" | "oauth-to-native") => {
                                 if (!editing || migrating || typeof migrateMcp !== "function") return;
                                 setMigrating(true);
                                 setSaveNotice(null);
@@ -6553,18 +6584,41 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                 }
                         };
 
-                        // 顶部一键批量迁移：把所有 cordis.patch.yml 中的旧版 MCP 条目统一迁入官方 dsh-mcp-manager
+                        // 顶部一键批量迁移：把 cordis.patch.yml 旧条目（及 0.3.0+ 下的旧 config.servers）统一迁入官方托管/官方连接器
                         const runMigrateAll = async () => {
                                 if (batchMigrating || typeof migrateMcp !== "function") return;
                                 setBatchMigrating(true);
                                 setBatchMigrateResult(null);
                                 const prevSelectedName = selectedServer?.serverName;
                                 try {
-                                        const res = await migrateMcp({ action: "all-to-manager" });
-                                        const migrated = Array.isArray(res?.migrated) ? res.migrated.map((x) => String(x)) : [];
-                                        const failed = Array.isArray(res?.failed)
-                                                ? res.failed.map((f) => ({ serverName: String(f?.serverName ?? "?"), error: String(f?.error ?? "") }))
-                                                : [];
+                                        const migrated: string[] = [];
+                                        const failed: Array<{ serverName: string; error: string }> = [];
+                                        let lastMessage = "";
+                                        let allOk = true;
+                                        if (legacyPatchServers.length > 0) {
+                                                const res = await migrateMcp({ action: "all-to-manager" });
+                                                if (Array.isArray(res?.migrated)) migrated.push(...res.migrated.map((x) => String(x)));
+                                                if (Array.isArray(res?.failed)) {
+                                                        failed.push(...res.failed.map((f) => ({ serverName: String(f?.serverName ?? "?"), error: String(f?.error ?? "") })));
+                                                }
+                                                if (typeof res?.message === "string" && res.message !== "") lastMessage = res.message;
+                                                if (res?.ok === false) allOk = false;
+                                        }
+                                        if (dictManagerServers.length > 0) {
+                                                const res = await migrateMcp({ action: "all-to-server-row" });
+                                                if (Array.isArray(res?.migrated)) migrated.push(...res.migrated.map((x) => String(x)));
+                                                if (Array.isArray(res?.failed)) {
+                                                        failed.push(...res.failed.map((f) => ({ serverName: String(f?.serverName ?? "?"), error: String(f?.error ?? "") })));
+                                                }
+                                                if (typeof res?.message === "string" && res.message !== "") {
+                                                        lastMessage = lastMessage !== "" && legacyPatchServers.length > 0
+                                                                ? (failed.length === 0
+                                                                        ? t("migrateAllDone").replace("{count}", String(migrated.length))
+                                                                        : t("migrateAllPartial").replace("{ok}", String(migrated.length)).replace("{fail}", String(failed.length)))
+                                                                : res.message;
+                                                }
+                                                if (res?.ok === false) allOk = false;
+                                        }
                                         const fresh = await reloadNow().catch(() => null);
                                         if (prevSelectedName !== undefined && migrated.includes(prevSelectedName)) {
                                                 const nextSrv = (fresh?.servers ?? []).find((s) => s.serverName === prevSelectedName && s.source === "manager");
@@ -6573,12 +6627,12 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                                         hydrateDraftForServer(nextSrv);
                                                 }
                                         }
-                                        const msg = typeof res?.message === "string" && res.message !== ""
-                                                ? res.message
+                                        const msg = lastMessage !== ""
+                                                ? lastMessage
                                                 : failed.length === 0
                                                         ? t("migrateAllDone").replace("{count}", String(migrated.length))
                                                         : t("migrateAllPartial").replace("{ok}", String(migrated.length)).replace("{fail}", String(failed.length));
-                                        setBatchMigrateResult({ ok: res?.ok !== false && failed.length === 0, migrated, failed, message: msg });
+                                        setBatchMigrateResult({ ok: allOk && failed.length === 0, migrated, failed, message: msg });
                                 } catch (err: any) {
                                         setBatchMigrateResult({ ok: false, migrated: [], failed: [], message: cleanMcpError(err) });
                                 } finally {
@@ -6588,7 +6642,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
 
                         // 删除服务器
                         const runDelete = async () => {
-                                if (!editing || selectedServer.readOnly === true) return;
+                                if (!editing || selectedServer.readOnly === true || selectedServer.inherited === true) return;
                                 if (!confirmDelete) {
                                         setConfirmDelete(true);
                                         return;
@@ -7622,11 +7676,13 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                                                 (0, react_jsx_runtime.jsx)("h4", { className: m.panelTitle, children: t("secStorage") }),
                                                                 (0, react_jsx_runtime.jsx)("p", {
                                                                         className: m.panelSub,
-                                                                        children: selectedServer.source === "manager"
-                                                                                ? t("storageManagerDesc")
-                                                                                : selectedServer.layer === "home"
-                                                                                        ? t("storageHomeDesc")
-                                                                                        : t("storageProfileDesc")
+                                                                        children: selectedServer.managerKind === "server-row"
+                                                                                ? (selectedServer.inherited === true ? t("storageServerRowInheritedDesc") : t("storageServerRowDesc"))
+                                                                                : selectedServer.source === "manager"
+                                                                                        ? t("storageManagerDesc")
+                                                                                        : selectedServer.layer === "home"
+                                                                                                ? t("storageHomeDesc")
+                                                                                                : t("storageProfileDesc")
                                                                 }),
                                                                 selectedServer.source !== "manager" && capabilities?.managerWritable === true ? (0, react_jsx_runtime.jsxs)("div", {
                                                                         className: m.callout,
@@ -7634,8 +7690,8 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                                                                 (0, react_jsx_runtime.jsxs)("div", {
                                                                                         className: m.calloutText,
                                                                                         children: [
-                                                                                                (0, react_jsx_runtime.jsx)("strong", { style: { fontSize: "12.5px" }, children: t("migrateToManagerTitle") }),
-                                                                                                (0, react_jsx_runtime.jsx)("span", { className: m.hint, children: t("migrateToManagerDesc") })
+                                                                                                (0, react_jsx_runtime.jsx)("strong", { style: { fontSize: "12.5px" }, children: capabilities?.managerSupportsServerRows === true ? t("migrateToServerRowTitle") : t("migrateToManagerTitle") }),
+                                                                                                (0, react_jsx_runtime.jsx)("span", { className: m.hint, children: capabilities?.managerSupportsServerRows === true ? t("migrateToServerRowDesc") : t("migrateToManagerDesc") })
                                                                                         ]
                                                                                 }),
                                                                                 (0, react_jsx_runtime.jsx)("button", {
@@ -7644,14 +7700,34 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                                                                         "data-tone": "accent",
                                                                                         disabled: migrating || saveBusy,
                                                                                         onClick: () => runMigrate("to-manager"),
-                                                                                        children: migrating ? t("migrating") : t("migrateToManager")
+                                                                                        children: migrating ? t("migrating") : (capabilities?.managerSupportsServerRows === true ? t("migrateToServerRowBtn") : t("migrateToManager"))
+                                                                                })
+                                                                        ]
+                                                                }) : null,
+                                                                selectedServer.source === "manager" && selectedServer.managerKind === "servers-map" && capabilities?.managerSupportsServerRows === true ? (0, react_jsx_runtime.jsxs)("div", {
+                                                                        className: m.callout,
+                                                                        children: [
+                                                                                (0, react_jsx_runtime.jsxs)("div", {
+                                                                                        className: m.calloutText,
+                                                                                        children: [
+                                                                                                (0, react_jsx_runtime.jsx)("strong", { style: { fontSize: "12.5px" }, children: t("migrateToServerRowTitle") }),
+                                                                                                (0, react_jsx_runtime.jsx)("span", { className: m.hint, children: t("migrateToServerRowDesc") })
+                                                                                        ]
+                                                                                }),
+                                                                                (0, react_jsx_runtime.jsx)("button", {
+                                                                                        type: "button",
+                                                                                        className: m.btn,
+                                                                                        "data-tone": "accent",
+                                                                                        disabled: migrating || saveBusy,
+                                                                                        onClick: () => runMigrate("to-server-row"),
+                                                                                        children: migrating ? t("migrating") : t("migrateToServerRowBtn")
                                                                                 })
                                                                         ]
                                                                 }) : null
                                                         ]
                                                 }) : null,
 
-                                                editing && selectedServer.readOnly !== true ? (0, react_jsx_runtime.jsx)("section", {
+                                                editing && selectedServer.readOnly !== true && selectedServer.inherited !== true ? (0, react_jsx_runtime.jsx)("section", {
                                                         className: m.panel,
                                                         "data-danger": "true",
                                                         children: (0, react_jsx_runtime.jsxs)("div", {
@@ -7828,11 +7904,13 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                                                                         className: m.heroTitleWrap,
                                                                                         children: [
                                                                                                 (0, react_jsx_runtime.jsx)("h2", { className: m.heroTitle, children: t("createTitle") }),
-                                                                                                capabilities?.managerWritable === true
-                                                                                                        ? (0, react_jsx_runtime.jsx)("span", { className: m.pill, "data-tone": "accent", children: t("createManagedBadge") })
-                                                                                                        : capabilities !== null && capabilities.managerWritable === false
-                                                                                                                ? (0, react_jsx_runtime.jsx)("span", { className: m.pill, children: t("createLegacyFallbackBadge") })
-                                                                                                                : null
+                                                                                                capabilities?.managerSupportsServerRows === true
+                                                                                                        ? (0, react_jsx_runtime.jsx)("span", { className: m.pill, "data-tone": "accent", children: t("createConnectorsBadge") })
+                                                                                                        : capabilities?.managerWritable === true
+                                                                                                                ? (0, react_jsx_runtime.jsx)("span", { className: m.pill, "data-tone": "accent", children: t("createManagedBadge") })
+                                                                                                                : capabilities !== null && capabilities.managerWritable === false
+                                                                                                                        ? (0, react_jsx_runtime.jsx)("span", { className: m.pill, children: t("createLegacyFallbackBadge") })
+                                                                                                                        : null
                                                                                         ]
                                                                                 }),
                                                                                 (0, react_jsx_runtime.jsxs)("div", {
@@ -8638,10 +8716,11 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                 }
                         };
 
-                        // 顶部一键迁移横条：当存在 cordis.patch.yml 旧条目且宿主支持官方 manager，或刚完成迁移时展示
-                        const canBatchMigrate = legacyPatchServers.length > 0 && capabilities?.managerWritable === true && typeof migrateMcp === "function";
-                        const legacyNameList = legacyPatchServers.slice(0, 4).map((s) => s.serverName).join("、")
-                                + (legacyPatchServers.length > 4 ? " " + t("foreignMore") : "");
+                        // 顶部一键迁移横条：当存在旧版 cordis.patch.yml 条目（或 0.3.0+ 下尚未同步的 config.servers 条目），或刚完成迁移时展示
+                        const canBatchMigrate = pendingMigrateServers.length > 0 && capabilities?.managerWritable === true && typeof migrateMcp === "function";
+                        const connectorsTarget = capabilities?.managerSupportsServerRows === true;
+                        const legacyNameList = pendingMigrateServers.slice(0, 4).map((s) => s.serverName).join("、")
+                                + (pendingMigrateServers.length > 4 ? " " + t("foreignMore") : "");
                         const topMigrateBar = canBatchMigrate || batchMigrateResult !== null
                                 ? (0, react_jsx_runtime.jsxs)("div", {
                                         className: m.topBar,
@@ -8655,14 +8734,14 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                                                 (0, react_jsx_runtime.jsx)("div", {
                                                                         className: m.topBarTitle,
                                                                         children: canBatchMigrate
-                                                                                ? t("migrateAllTitle").replace("{count}", String(legacyPatchServers.length))
+                                                                                ? (connectorsTarget ? t("migrateAllConnectorsTitle") : t("migrateAllTitle")).replace("{count}", String(pendingMigrateServers.length))
                                                                                 : String(batchMigrateResult?.message ?? "")
                                                                 }),
                                                                 canBatchMigrate ? (0, react_jsx_runtime.jsx)("div", {
                                                                         className: m.topBarSub,
                                                                         children: batchMigrateResult !== null && batchMigrateResult.message !== ""
                                                                                 ? batchMigrateResult.message
-                                                                                : t("migrateAllDesc").replace("{list}", legacyNameList)
+                                                                                : (connectorsTarget ? t("migrateAllConnectorsDesc") : t("migrateAllDesc")).replace("{list}", legacyNameList)
                                                                 }) : null,
                                                                 batchMigrateResult !== null && batchMigrateResult.failed.length > 0 ? (0, react_jsx_runtime.jsx)("ul", {
                                                                         className: m.topBarList,
@@ -8681,7 +8760,7 @@ const cssGroups = ".SKV_groupItemWrap{position:relative;display:inline-flex;alig
                                                                         "data-action": "migrate-all",
                                                                         disabled: batchMigrating || migrating || saveBusy,
                                                                         onClick: () => { void runMigrateAll(); },
-                                                                        children: batchMigrating ? t("migrateAllBusy") : t("migrateAllBtn")
+                                                                        children: batchMigrating ? t("migrateAllBusy") : (connectorsTarget ? t("migrateAllConnectorsBtn") : t("migrateAllBtn"))
                                                                 }) : null,
                                                                 !canBatchMigrate && batchMigrateResult !== null ? (0, react_jsx_runtime.jsx)("button", {
                                                                         type: "button",

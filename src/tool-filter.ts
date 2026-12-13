@@ -338,8 +338,10 @@ export function expandDenyForOnDemand(
   effectiveDeny: readonly string[],
   restrictableNames: ReadonlySet<string>,
   serverModes?: ReadonlyMap<string, McpToolLoadingMode>,
-  allowedLoaders?: ReadonlySet<string>
+  allowedLoaders?: ReadonlySet<string>,
+  options?: { acceptUnknownNames?: boolean }
 ): OnDemandExpansionResult {
+  const acceptUnknown = options?.acceptUnknownNames === true;
   const usable = new Set<string>();
   const escalatedMap = new Map<string, { serverName: string; loaderName: string; triggers: string[] }>();
   const pendingMap = new Map<string, { serverName: string; loaderName: string; triggers: string[] }>();
@@ -348,7 +350,7 @@ export function expandDenyForOnDemand(
   for (const name of effectiveDeny) {
     const parsed = parseMcpToolName(name);
     if (parsed === undefined) {
-      if (restrictableNames.has(name)) usable.add(name);
+      if (restrictableNames.has(name) || acceptUnknown) usable.add(name);
       else unknown.push(name);
       continue;
     }
@@ -367,10 +369,15 @@ export function expandDenyForOnDemand(
           matchedAny = true;
         }
       }
-      if (!matchedAny && isOnDemand) {
-        const entry = pendingMap.get(serverName) ?? { serverName, loaderName, triggers: [] };
-        entry.triggers.push(name);
-        pendingMap.set(serverName, entry);
+      if (isOnDemand) {
+        if (loaderKnown || acceptUnknown) {
+          usable.add(loaderName);
+          matchedAny = true;
+        } else if (!matchedAny) {
+          const entry = pendingMap.get(serverName) ?? { serverName, loaderName, triggers: [] };
+          entry.triggers.push(name);
+          pendingMap.set(serverName, entry);
+        }
       } else if (!matchedAny) {
         unknown.push(name);
       }
@@ -385,7 +392,7 @@ export function expandDenyForOnDemand(
     if (isOnDemand) {
       // 若当前作用域显式放行了该服务器的 load_tools，则不再用低优先级单工具规则收口禁用加载器
       if (allowedLoaders?.has(loaderName) && name !== loaderName) continue;
-      if (loaderKnown) {
+      if (loaderKnown || acceptUnknown) {
         usable.add(loaderName);
         if (name !== loaderName) {
           const entry = escalatedMap.get(serverName) ?? { serverName, loaderName, triggers: [] };
@@ -400,7 +407,8 @@ export function expandDenyForOnDemand(
       continue;
     }
 
-    unknown.push(name);
+    if (acceptUnknown) usable.add(name);
+    else unknown.push(name);
   }
 
   return {
@@ -568,9 +576,24 @@ export class ToolFilterController {
             }
           };
           const syncOnce = () => {
-            let known: Set<string>;
+            let known = new Set<string>();
+            let acceptUnknownNames = false;
             try {
-              known = new Set<string>(c.tools.view(undefined).restrictableNames);
+              if (typeof c.tools?.view === "function") {
+                known = new Set<string>(c.tools.view(undefined).restrictableNames);
+              } else if (typeof c.tools?.getAll === "function") {
+                // DSH 0.3.0+：ToolsService 移除 view()，改为 getAll()，且 restrict({ deny }) 原生接受任意工具名（含冷启动前与 PTC 绑定工具）。
+                acceptUnknownNames = true;
+                try {
+                  for (const def of c.tools.getAll(undefined) ?? []) {
+                    if (typeof def?.name === "string" && def.name !== "") known.add(def.name);
+                  }
+                } catch {
+                  // unscoped root 可能尚未加载或按 agent 作用域挂载；acceptUnknownNames=true 下仍可直接下发精准 deny
+                }
+              } else {
+                throw new Error("tools 服务缺少 view() / getAll()");
+              }
             } catch (error) {
               warnOf(c, "读取可限制工具列表失败：" + errorText(error));
               return;
@@ -579,7 +602,8 @@ export class ToolFilterController {
               activeDeny,
               known,
               controller.currentServerModes(),
-              activeAllowedLoaders
+              activeAllowedLoaders,
+              { acceptUnknownNames }
             );
             controller.reportDiagnostics(c, expanded);
             const usable = expanded.usable;

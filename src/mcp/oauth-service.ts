@@ -286,6 +286,7 @@ export class McpOAuthService {
 
   private resolveSourceKind(ref: OAuthTargetRef): McpServerSource {
     if (ref.source !== undefined) return ref.source;
+    if (ref.entryId !== undefined && this.managerSource.hasServerRowById(ref.entryId)) return "manager";
     if (ref.entryId !== undefined || ref.layer !== undefined) return "client";
     if (this.managerSource.hasServer(ref.serverName)) return "manager";
     return "client";
@@ -298,27 +299,30 @@ export class McpOAuthService {
     await this.cancelPreviousForServer(serverKey);
 
     if (source === "manager") {
-      return this.startManagerNative(payload.serverName, serverKey, payload.timeoutSeconds);
+      return this.startManagerNative(payload.serverName, serverKey, payload.timeoutSeconds, payload.entryId);
     }
     return this.startClientFlow(payload, serverKey);
   }
 
-  private async startManagerNative(serverName: string, serverKey: string, timeoutSeconds?: number) {
+  private async startManagerNative(serverName: string, serverKey: string, timeoutSeconds?: number, entryId?: string) {
     const caps = this.managerSource.capabilities();
     if (!caps.managerSupportsNativeOAuth) {
       throw new Error("当前宿主的 dsh-mcp-manager 尚不支持原生 OAuth（需升级到 DSH 0.2.3+，或改用 Bearer 令牌 / 独立 mcp-client 行）");
     }
-    const snap = this.managerSource.snapshot();
-    const entry = snap?.entries[serverName];
-    if (entry !== undefined) {
-      if (entry.transport !== "streamable-http") {
+    const editable = this.managerSource.getEditableConfig(serverName, entryId);
+    if (editable !== undefined) {
+      if (editable.kind === "server-row" && editable.row.isDisabled) {
+        throw new Error('服务器 "' + editable.row.serverName + '" 当前已停用，请先启用后再发起 OAuth 授权');
+      }
+      if (editable.entry.transport !== "streamable-http") {
         throw new Error("只有 streamable-http 的服务器能用 OAuth 登录（stdio 由本地进程自己管凭据）");
       }
-      if (normalizeOAuthConfig(entry.oauth) === undefined) {
-        throw new Error("该 dsh-mcp-manager 服务器尚未开启原生 OAuth 配置，请先在编辑弹窗中启用 OAuth 并保存");
+      if (normalizeOAuthConfig(editable.entry.oauth) === undefined) {
+        throw new Error("该 dsh-mcp-manager 服务器尚未开启原生 OAuth 配置，请先在编辑页中启用 OAuth 并保存");
       }
     }
-    const attempt = await this.managerSource.startAuthorization(serverName);
+    const targetName = editable?.kind === "server-row" ? editable.row.serverName : serverName;
+    const attempt = await this.managerSource.startAuthorization(targetName);
     if (attempt.phase === "failed") {
       throw new Error(attempt.lastError ?? "启动原生 OAuth 授权失败");
     }
@@ -327,7 +331,7 @@ export class McpOAuthService {
       kind: "native-manager",
       flowId,
       serverKey,
-      serverName,
+      serverName: targetName,
       attemptId: attempt.id,
       startedAt: Date.now()
     };
@@ -671,10 +675,10 @@ export class McpOAuthService {
   async status(ref: OAuthTargetRef) {
     const source = this.resolveSourceKind(ref);
     if (source === "manager") {
-      const snap = this.managerSource.snapshot();
-      const entry = snap?.entries[ref.serverName];
-      const oauthConfig = normalizeOAuthConfig(entry?.oauth);
-      const runtime = this.managerSource.runtimeMap().get(ref.serverName);
+      const editable = this.managerSource.getEditableConfig(ref.serverName, ref.entryId);
+      const targetName = editable?.kind === "server-row" ? editable.row.serverName : ref.serverName;
+      const oauthConfig = normalizeOAuthConfig(editable?.entry?.oauth);
+      const runtime = this.managerSource.runtimeMap().get(targetName);
       const hint = oauthConfig !== undefined ? await this.readNativeGrantHint(oauthConfig.credentialKey) : undefined;
       const waitingAuth = runtime?.status?.state === "waiting-authorization";
       const expired = typeof hint?.expiresAt === "number" ? Date.now() >= hint.expiresAt : false;
@@ -743,8 +747,8 @@ export class McpOAuthService {
     const source = this.resolveSourceKind(ref);
     let nativeKey: string | undefined;
     if (source === "manager") {
-      const entry = this.managerSource.snapshot()?.entries[ref.serverName];
-      nativeKey = normalizeOAuthConfig(entry?.oauth)?.credentialKey;
+      const editable = this.managerSource.getEditableConfig(ref.serverName, ref.entryId);
+      nativeKey = normalizeOAuthConfig(editable?.entry?.oauth)?.credentialKey;
     } else {
       const found = await this.clientSource.findByServerName(ref.serverName, ref.layer);
       nativeKey = normalizeOAuthConfig((found?.row.config as any)?.oauth)?.credentialKey;
@@ -835,11 +839,21 @@ export class McpOAuthService {
     this.scheduler?.unschedule(ref.serverName);
 
     if (source === "manager") {
-      if (this.managerSource.capabilities().managerSupportsNativeOAuth) {
-        await this.managerSource.signOut(ref.serverName);
+      const editable = this.managerSource.getEditableConfig(ref.serverName, ref.entryId);
+      const targetName = editable?.kind === "server-row" ? editable.row.serverName : ref.serverName;
+      if (editable?.kind === "server-row" && editable.row.isDisabled) {
+        const oauthConfig = normalizeOAuthConfig(editable.entry.oauth);
+        if (oauthConfig !== undefined) {
+          const creds = this.credentialsService();
+          if (creds !== undefined && typeof creds.deleteRecord === "function") {
+            await creds.deleteRecord(oauthConfig.credentialKey);
+          }
+        }
+      } else if (this.managerSource.capabilities().managerSupportsNativeOAuth) {
+        await this.managerSource.signOut(targetName);
       }
-      await removeOAuthRecord(this.getDshHome(), ref.serverName).catch(() => {});
-      return { disconnected: true, serverName: ref.serverName };
+      await removeOAuthRecord(this.getDshHome(), targetName).catch(() => {});
+      return { disconnected: true, serverName: targetName };
     }
 
     const found = await this.clientSource.findByServerName(ref.serverName, ref.layer);
@@ -879,7 +893,8 @@ export class McpOAuthService {
       const server = await this.managerSource.enableNativeOAuth(
         ref.serverName,
         oauthConfig,
-        (key) => this.readNativeGrantHint(key)
+        (key) => this.readNativeGrantHint(key),
+        ref.entryId
       );
       this.scheduler?.unschedule(ref.serverName);
       await removeOAuthRecord(this.getDshHome(), ref.serverName).catch(() => {});

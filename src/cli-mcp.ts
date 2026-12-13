@@ -31,8 +31,10 @@ import {
   startLoopbackServer
 } from "./oauth.js";
 import {
+  MCP_MANAGER_SERVER_PLUGIN_NAME,
   MCP_PLUGIN_NAME,
   listManagerPatchServers,
+  listManagerServerPatchRows,
   readMcpEntryText,
   removeMcpEntry,
   replaceMcpEntryText,
@@ -50,6 +52,7 @@ import {
   normalizeOAuthConfig,
   parseWireScalar,
   patchRowToView,
+  rowEnabled,
   serverNameOfRow,
   toPatchRow,
   type McpPatchLayer,
@@ -135,7 +138,9 @@ function locatorOf(row: PatchRow): { id?: string; serverName?: string } {
 
 /** 受管块里的非 MCP 外来行提示（这些行面板仍不改写，但必须让用户看见）。 */
 function describeForeign(foreign: { entries: { id?: string; name?: string; managed: boolean }[] }): string | undefined {
-  const others = foreign.entries.filter((entry) => entry.name !== MCP_PLUGIN_NAME);
+  const others = foreign.entries.filter(
+    (entry) => entry.name !== MCP_PLUGIN_NAME && entry.name !== MCP_MANAGER_SERVER_PLUGIN_NAME
+  );
   if (others.length === 0) return undefined;
   return "受管块内还有 " + others.length + " 条不属于 MCP 的行（" + others.map((entry) => entry.id ?? entry.name ?? "?").join("、") + "），面板不会改动它们";
 }
@@ -496,6 +501,10 @@ export async function runMcpCli(args: string[]): Promise<number> {
     if (managerEntries.some((item) => item.name === input.serverName)) {
       throw new Error('serverName "' + input.serverName + '" 已存在于 dsh-mcp-manager 配置中');
     }
+    const serverRowEntries = listManagerServerPatchRows(profileRaw);
+    if (serverRowEntries.some((item) => serverNameOfRow(item) === input.serverName)) {
+      throw new Error('serverName "' + input.serverName + '" 已存在于官方连接器（@deepseek-ai/dsh-mcp-manager/server）中');
+    }
     const row = toPatchRow(input);
     if (all.some((item) => item.id === row.id)) throw new Error('id "' + row.id + '" 已存在');
     await writeManagedRows(targetPath, [...managed, row].sort((a, b) => String(a.config?.serverName ?? "").localeCompare(String(b.config?.serverName ?? ""))));
@@ -516,11 +525,15 @@ export async function runMcpCli(args: string[]): Promise<number> {
     const prof = await readRows(flags.profile);
     const home = await readHomeRowsIfPresent(flags.profile);
     const hint = describeForeign(prof.foreign);
+    const profServerRows = listManagerServerPatchRows(prof.raw);
+    const homeServerRows = home !== undefined && !("error" in home) ? listManagerServerPatchRows(home.raw) : [];
     const profManager = listManagerPatchServers(prof.raw);
     const homeManager = home !== undefined && !("error" in home) ? listManagerPatchServers(home.raw) : [];
     const totalCount =
       prof.all.length +
       (home !== undefined && !("error" in home) ? home.all.length : 0) +
+      profServerRows.length +
+      homeServerRows.length +
       profManager.length +
       homeManager.length;
 
@@ -531,6 +544,20 @@ export async function runMcpCli(args: string[]): Promise<number> {
         console.log("提示：全局层 $DSH_HOME/cordis.patch.yml 读取失败（" + home.error + "）");
       }
       return 0;
+    }
+
+    for (const [rows, isHome] of [[profServerRows, false], [homeServerRows, true]] as const) {
+      for (const row of rows) {
+        const cfg = (row.config ?? {}) as Record<string, unknown>;
+        const name = typeof cfg.serverName === "string" && cfg.serverName !== "" ? cfg.serverName : String(row.id ?? "");
+        const endpoint = cfg.transport === "stdio" ? String(cfg.command ?? "") : String(cfg.url ?? "");
+        const tags = ["[connector]"];
+        if (isHome) tags.push("[全局层]");
+        if (cfg.toolLoading === "on-demand") tags.push("[on-demand]");
+        if (cfg.oauth !== undefined) tags.push("[native-oauth]");
+        if (flags.ids === true) tags.push(row.id ?? "(无 id)");
+        console.log([rowEnabled(row) ? "启用" : "停用", name, String(cfg.transport ?? "unknown"), endpoint, tags.join(" ")].filter(Boolean).join("       "));
+      }
     }
 
     for (const item of profManager) {

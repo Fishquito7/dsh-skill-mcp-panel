@@ -15,6 +15,7 @@ const boundaryPayloadSchema = z.unknown();
 
 const fiberPhaseSchema = z.enum(["pending", "loading", "active", "failed", "unloading"]).nullable();
 const serverSourceSchema = z.enum(["client", "manager"]);
+const managerKindSchema = z.enum(["server-row", "servers-map", "registered"]);
 const patchLayerSchema = z.enum(["profile", "home"]);
 const toolLoadingSchema = z.enum(["eager", "on-demand"]);
 
@@ -65,6 +66,8 @@ export const mcpServerOAuthSummarySchema = z.object({
 
 export const mcpServerViewSchema = z.object({
   source: serverSourceSchema.default("client"),
+  managerKind: managerKindSchema.optional(),
+  inherited: z.boolean().optional(),
   layer: patchLayerSchema.optional(),
   readOnly: z.boolean().optional(),
   registeredByPlugin: z.boolean().optional(),
@@ -100,6 +103,7 @@ export const mcpServerViewSchema = z.object({
 export const mcpCapabilitiesSchema = z.object({
   hasManager: z.boolean(),
   managerWritable: z.boolean(),
+  managerSupportsServerRows: z.boolean().optional(),
   managerSupportsToolLoading: z.boolean(),
   managerSupportsNativeOAuth: z.boolean(),
   clientSupportsNativeOAuth: z.boolean(),
@@ -212,7 +216,7 @@ export const mcpRestartResultSchema = z.object({
 });
 
 export const mcpMigratePayloadSchema = z.object({
-  action: z.enum(["to-manager", "all-to-manager", "oauth-to-native"]),
+  action: z.enum(["to-manager", "all-to-manager", "to-server-row", "all-to-server-row", "oauth-to-native"]),
   serverName: z.string().optional(),
   entryId: z.string().optional(),
   source: serverSourceSchema.optional(),

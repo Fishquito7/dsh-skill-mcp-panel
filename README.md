@@ -113,7 +113,7 @@ DSH 插件：把**技能**与 **MCP 服务器**的管理搬进 DSH Web 的主页
 ### MCP 面板
 
 - **主从双栏工作台** —— 左侧简洁目录（状态灯 + 服务器名 + 启停开关 + 搜索与分组 chip），右侧就地工作区提供 `配置` / `工具权限` / `YAML 配置` 三个独立页签（不再在列表里直接展开工具抽屉，也不再使用模态表单弹窗）；新建服务器支持**向导配置**与**粘贴标准 `mcpServers` JSON 一键导入**、结构化键值对编辑与**创建前测试连接**
-- **统一官方托管 + 顶部一键迁移** —— 新建 MCP 服务器统一写入 **DSH 0.2.2+ 官方 `@deepseek-ai/dsh-mcp-manager`**（通过 `ctx.settings` 读写 `config.servers`，自动展示插件经 `mcpManager.register()` 注册的只读服务器、实时运行态、`probe()` 探测与单服**重启**）；当检测到 Profile 或 `$DSH_HOME` 的 `cordis.patch.yml` 中仍有旧版 `@deepseek-ai/dsh-mcp-client` 条目时，面板顶部自动出现**「一键迁移到官方托管」**按钮，批量安全迁移并清理旧行（失败条目原样保留并逐条说明原因；旧版 DSH 0.2.0/0.2.1 自动兼容回退）
+- **统一官方托管（含 DSH 0.3.0 官方连接器双向同步）+ 顶部一键迁移** —— 在 **DSH 0.3.0+** 上直接对接官方连接器格式 `@deepseek-ai/dsh-mcp-manager/server`（经 `ctx.configEditor` + `ctx.pluginManager` 读写与启停），新建、编辑、启停、删除与 DSH 官方「连接器」页 1:1 双向同步，同时完整支持 `mcp-manager.config.servers`、第三方插件 `mcpManager.register()` 只读服与旧版 `dsh-mcp-client` 行；检测到旧版 `cordis.patch.yml` 条目或尚未同步到连接器格式的 `config.servers` 条目时，顶部自动出现一键迁移/同步按钮（失败保留原配置并自动回滚；DSH 0.2.0–0.2.3 自动兼容回退）
 - **按需加载（`on-demand`）** —— 支持 DSH 0.2.3+ 的 `toolLoading: "eager" | "on-demand"` 与 `catalogDescriptionMaxLength`（默认 `eager` 不落键）
 - **密钥与模板** —— `env` / `headers` 在页面与 RPC 里脱敏，编辑时留空即保留旧值；支持 `${credential:REF}` 凭据模板（自动补齐 `inject: [credentials]`）与 `${NAME}` / `!!js`（独立 `client` 行）
 - **单工具禁用与 `on-demand` 收口防护** —— 支持全局 / 工作区 / 当前会话 / 子代理例外四层覆盖，被禁工具直接从模型可见 schema 中消失；对 `on-demand` 服务器自动收口到 `mcp__<server>__load_tools` 加载器边界（含冷启动 fail-closed 与显式放行覆盖），杜绝经由 `load_tools` 绕过禁用规则
@@ -266,6 +266,9 @@ dsh plugin --profile web remove dsh-skill-mcp-panel
 
 只列**会改变使用方式**的版本要点；完整改动见 [Releases](https://github.com/Fishquito7/dsh-skill-mcp-panel/releases)。
 
+- **v2.4.2** —— **同步 DSH `0.3.0` 官方连接器（`#110`）+ 修复 `0.3.0` 工具注册表与 `on-demand` 识别（`#111`）**：
+  - **官方连接器 `@deepseek-ai/dsh-mcp-manager/server` 双向同步（#110）**：完整识别并管理 DSH `0.3.0+` 官方连接器写入的 `@deepseek-ai/dsh-mcp-manager/server` 行（含已停用、启动失败与 bundle/全局层继承行，且不再在插件只读区重复出现）；在 DSH `0.3.0+` 宿主下新建 MCP 默认写入官方连接器行格式（`id: mcp-server-<name>`，不含 `enabled`），与官方「连接器」页完全互通；支持将旧版 `dsh-mcp-client` 行与 `config.servers` 条目一键迁移/同步为官方连接器行（失败自动回滚不丢配置）；离线 CLI `dsh-panel mcp list` 同步支持展示连接器行。
+  - **DSH `0.3.0` `ctx.tools.getAll()` 兼容修复（#111）**：适配 DSH `0.3.0` 移除 `ctx.tools.view()` / `ctx.tools.schemas()` 的接口变更，修复 `on-demand` 工具加载模式误显示为 Eager、工具数/「工具权限」页签为空以及 `ToolFilterController` 在 `0.3.0` 上失效的问题（`0.3.0+` 支持冷启动即刻 fail-closed 限制 `load_tools`）。
 - **v2.4.1** —— **兼容 DSH `0.3.x`**（感谢 [@universe-st](https://github.com/universe-st) 在 PR [#109](https://github.com/Fishquito7/dsh-skill-mcp-panel/pull/109) 中的贡献）：`@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-typert-protocol` 的 peer 范围追加 `^0.3.0-0 || ^0.3.1-0 || ^0.3.2-0 || ^0.3.3-0`（在严格 semver 与 DSH `includePrerelease` 下同时覆盖 `0.3.0-rc.1`、后续 `0.3.x` 预发布与正式版，上界保持 `<0.4.0-0`）。DSH `0.3.0-rc.1` 起旧上界 `<0.3.0-0` 会拒绝整行加载（插件页显示「与当前 DSH 版本不兼容」），本版只放宽声明，未改动任何运行时逻辑；`0.3.0` 相对 `0.2.3` 的破坏性变更是移除实验性 `client-ui-rewind`（本插件未使用），`mcp-manager` / `mcp-client` / `typert-protocol` / `skill-filesystem` 四个依赖包在 `0.3.0-rc.1` 中均保留且接口未变。
 - **v2.4.0** —— **MCP 与技能双面板彻底重构 + 官方 `dsh-mcp-manager` 统一托管 + DSH `0.2.3` 全系兼容**（感谢 [@soul-cat](https://github.com/soul-cat) 在 PR [#100](https://github.com/Fishquito7/dsh-skill-mcp-panel/pull/100) 中的贡献）：
   - **MCP 后端与托管统一（#106 / #104 / #102 / #105 / #84）**：全面接入 DSH 0.2.2+ 官方 `@deepseek-ai/dsh-mcp-manager`（通过 `ctx.settings` 读写 `config.servers`、实时状态、`probe()` 探测与单服热重启，展示插件只读注册项）；新建 MCP 统一由官方 manager 托管，若检测到 profile 或 `$DSH_HOME` 的 `cordis.patch.yml` 仍有旧版 `dsh-mcp-client` 行，顶部自动出现**「一键迁移到官方托管」**按钮；完整支持 DSH 0.2.3 按需加载（`toolLoading: "on-demand"` + `catalogDescriptionMaxLength`）与原生 OAuth（支持一键从旧 OAuth 升级及三步授权进度与取消）；`tool-filter` 针对 `on-demand` 服务器收口到 `mcp__<server>__load_tools` 加载器边界防绕过；同时支持读取与管理 `$DSH_HOME/cordis.patch.yml` 全局层配置。

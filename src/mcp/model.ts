@@ -25,6 +25,7 @@ export const DEFAULT_RECONNECT = {
 } as const;
 
 export type McpServerSource = "client" | "manager";
+export type McpManagerKind = "server-row" | "servers-map" | "registered";
 export type McpPatchLayer = "profile" | "home";
 export type McpToolLoading = "eager" | "on-demand";
 
@@ -405,6 +406,8 @@ export interface McpRuntimeStatusView {
 
 export interface McpServerView {
   source?: McpServerSource;
+  managerKind?: McpManagerKind;
+  inherited?: boolean;
   layer?: McpPatchLayer;
   readOnly?: boolean;
   registeredByPlugin?: boolean;
