@@ -84,12 +84,18 @@ export interface PatchRow {
 
 const delay = (ms: number) => new Promise<void>((resolvePromise) => setTimeout(resolvePromise, ms));
 
-/** 读取 patch 文件；缺失/读失败统一带路径报错。 */
+/** 读取 patch 文件；缺失/读失败统一带路径报错，并保留底层 errno code（如 ENOENT）。 */
 export async function readPatchFile(path: string): Promise<string> {
   try {
     return await readFile(path, "utf8");
   } catch (error) {
-    throw new Error("无法读取 cordis.patch.yml（" + path + "）：" + (error instanceof Error ? error.message : String(error)));
+    const wrapped = new Error(
+      "无法读取 cordis.patch.yml（" + path + "）：" + (error instanceof Error ? error.message : String(error))
+    ) as NodeJS.ErrnoException;
+    if (error !== null && typeof error === "object" && "code" in error) {
+      wrapped.code = String((error as { code?: unknown }).code);
+    }
+    throw wrapped;
   }
 }
 
@@ -478,7 +484,13 @@ export function evacuateForeignRows(raw: string): { raw: string; moved: number }
  */
 export async function writeEvacuatedForeign(path: string): Promise<{ moved: number; raw: string }> {
   return withPatchLock(path, async () => {
-    const raw = await readPatchFile(path);
+    let raw: string;
+    try {
+      raw = await readPatchFile(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return { moved: 0, raw: "" };
+      throw error;
+    }
     const result = evacuateForeignRows(raw);
     if (result.moved === 0) return { moved: 0, raw };
     await validatePatchText(result.raw);
@@ -493,7 +505,13 @@ export async function writeEvacuatedForeign(path: string): Promise<{ moved: numb
  */
 export async function writeManagedRows(path: string, rows: PatchRow[]): Promise<string> {
   return withPatchLock(path, async () => {
-    const raw = await readPatchFile(path);
+    let raw: string;
+    try {
+      raw = await readPatchFile(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") raw = "[]\n";
+      else throw error;
+    }
     const next = replaceManagedBlock(raw, rows);
     await validatePatchText(next);
     await writeFileAtomic(path, next);

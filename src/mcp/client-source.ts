@@ -78,6 +78,24 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+function isNotFoundError(error: unknown): boolean {
+  return error !== null && typeof error === "object" && (error as { code?: unknown }).code === "ENOENT";
+}
+
+function emptyLayerResult(layer: McpPatchLayer, path: string): LayerReadResult {
+  return {
+    layer,
+    path,
+    exists: false,
+    ok: true,
+    error: null,
+    raw: "",
+    managed: [],
+    all: [],
+    foreign: { entries: [] }
+  };
+}
+
 /**
  * 布尔 `disabled` 等 loader 跟上。`!!js` 由宿主求值，结果可以不是 true，
  * 这种行写完即结束，卡片仍按停用展示，表达式留在文件里。
@@ -109,7 +127,30 @@ export class ClientSource {
     private readonly dshHomeResolver: () => string = () => resolveDshHome()
   ) {}
 
+  private service(name: string): any {
+    try {
+      return typeof this.ctx?.get === "function" ? this.ctx.get(name) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   profilePatchPath(): string {
+    // 1. 优先读宿主 `profileContext.patchPath`（DSH 0.2.x / 0.3.x 权威路径，也是 dsh-config-editor 的依据），
+    //    避免经由 dshmarket 的 `.dsh-market/hot-1.yml` overlay 挂载时 `ctx.baseUrl` 指向子目录导致 ENOENT（Issue #114）。
+    const profileContext = this.service("profileContext");
+    const explicitPatch = profileContext?.patchPath;
+    if (typeof explicitPatch === "string" && explicitPatch.trim() !== "") {
+      return explicitPatch;
+    }
+    const editorDoc = this.service("configEditor")?.documentPath;
+    if (typeof editorDoc === "string" && editorDoc.trim() !== "") {
+      return editorDoc;
+    }
+    const profileDir = profileContext?.dir;
+    if (typeof profileDir === "string" && profileDir.trim() !== "") {
+      return join(profileDir, "cordis.patch.yml");
+    }
     const base = this.ctx?.baseUrl;
     if (typeof base === "string" && base.length > 0) {
       try {
@@ -133,13 +174,12 @@ export class ClientSource {
 
   async readProfileLayer(): Promise<LayerReadResult> {
     const path = this.profilePatchPath();
-    const exists = await fileExists(path);
     try {
       const data = await readPatchRows(path);
       return {
         layer: "profile",
         path,
-        exists,
+        exists: true,
         ok: true,
         error: null,
         raw: data.raw,
@@ -148,6 +188,8 @@ export class ClientSource {
         foreign: data.foreign
       };
     } catch (error) {
+      if (isNotFoundError(error)) return emptyLayerResult("profile", path);
+      const exists = await fileExists(path);
       return {
         layer: "profile",
         path,
@@ -164,33 +206,7 @@ export class ClientSource {
 
   async readHomeLayer(): Promise<LayerReadResult> {
     const path = this.homePatchPath();
-    if (path === undefined) {
-      return {
-        layer: "home",
-        path: "",
-        exists: false,
-        ok: true,
-        error: null,
-        raw: "",
-        managed: [],
-        all: [],
-        foreign: { entries: [] }
-      };
-    }
-    const exists = await fileExists(path);
-    if (!exists) {
-      return {
-        layer: "home",
-        path,
-        exists: false,
-        ok: true,
-        error: null,
-        raw: "",
-        managed: [],
-        all: [],
-        foreign: { entries: [] }
-      };
-    }
+    if (path === undefined) return emptyLayerResult("home", "");
     try {
       const data = await readPatchRows(path);
       return {
@@ -205,10 +221,12 @@ export class ClientSource {
         foreign: data.foreign
       };
     } catch (error) {
+      if (isNotFoundError(error)) return emptyLayerResult("home", path);
+      const exists = await fileExists(path);
       return {
         layer: "home",
         path,
-        exists: true,
+        exists,
         ok: false,
         error: error instanceof Error ? error.message : String(error),
         raw: "",

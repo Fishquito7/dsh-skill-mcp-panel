@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { McpManagerGateway } from "../lib/mcp/gateway.js";
+import { ManagerSource } from "../lib/mcp/manager-source.js";
 import { mcpServerInputSchema } from "../lib/mcp/model.js";
 import {
   clientRowToManagerEntry,
@@ -943,6 +944,69 @@ try {
   tf.dispose();
   gw030.dispose();
   pass("ToolFilterController works on DSH 0.3.0 tools.getAll() with instant cold-boot on-demand fail-closed");
+
+  // 6) #113：ManagerSource.serverLoadingMap() 走纯内存快路径（configEditor.entries + mcpManager.entries），
+  //    绝不在 tools/change 热路径触发 configEditor.configuration() 或 settings.describe()
+  {
+    let configCalls = 0;
+    let describeCalls = 0;
+    const liveServerRow = {
+      id: "mcp-server-fast-row",
+      disabled: false,
+      fiber: { state: 2, effectiveConfig: { serverName: "fast-row", toolLoading: "on-demand" } },
+      options: {
+        id: "mcp-server-fast-row",
+        name: MCP_MANAGER_SERVER_PLUGIN_NAME,
+        config: { serverName: "fast-row", transport: "streamable-http", url: "https://fast.example.com/mcp", toolLoading: "on-demand" }
+      }
+    };
+    const liveDict = {
+      "fast-dict": { transport: "stdio", command: "node", toolLoading: "on-demand" },
+      "fast-eager": { transport: "stdio", command: "node", toolLoading: "eager" }
+    };
+    const fastCtx = new Context();
+    fastCtx.provide("loader", { entries: () => [liveServerRow] });
+    fastCtx.provide("tools", { getAll: () => [] });
+    fastCtx.provide("configEditor", {
+      entries: () => [liveServerRow],
+      configuration: () => {
+        configCalls += 1;
+        throw new Error("serverLoadingMap must not call expensive configEditor.configuration()");
+      }
+    });
+    fastCtx.provide("settings", {
+      describe: () => {
+        describeCalls += 1;
+        throw new Error("serverLoadingMap must not call expensive settings.describe()");
+      }
+    });
+    fastCtx.provide("mcpManager", {
+      entries: () => ({ ...liveDict, "fast-row": { transport: "streamable-http", url: "https://fast.example.com/mcp", toolLoading: liveServerRow.fiber.effectiveConfig.toolLoading } }),
+      list: () => [
+        { name: "fast-row", configured: true, status: { state: "connected" } },
+        { name: "fast-dict", configured: true, status: { state: "connected" } },
+        { name: "fast-eager", configured: true, status: { state: "connected" } }
+      ]
+    });
+    const fastSrc = new ManagerSource(fastCtx);
+    const m1 = fastSrc.serverLoadingMap();
+    assert.equal(configCalls, 0, "serverLoadingMap 不得调用 configEditor.configuration()");
+    assert.equal(describeCalls, 0, "serverLoadingMap 不得调用 settings.describe()");
+    assert.equal(m1.get("fast-row"), "on-demand");
+    assert.equal(m1.get("fast-dict"), "on-demand");
+    assert.equal(m1.get("fast-eager"), "eager");
+
+    // 内存配置变更后下一次读取立即反映新模式
+    liveServerRow.fiber.effectiveConfig.toolLoading = "eager";
+    liveServerRow.options.config.toolLoading = "eager";
+    liveDict["fast-eager"].toolLoading = "on-demand";
+    const m2 = fastSrc.serverLoadingMap();
+    assert.equal(configCalls, 0);
+    assert.equal(describeCalls, 0);
+    assert.equal(m2.get("fast-row"), "eager");
+    assert.equal(m2.get("fast-eager"), "on-demand");
+    pass("ManagerSource.serverLoadingMap reads live in-memory entries without calling configuration() or settings.describe() (#113)");
+  }
 } finally {
   await rm(dir030, { recursive: true, force: true });
 }

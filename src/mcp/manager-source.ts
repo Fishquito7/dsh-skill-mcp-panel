@@ -453,20 +453,139 @@ export class ManagerSource {
     return names;
   }
 
+  /**
+   * 纯内存读取官方连接器 `@deepseek-ai/dsh-mcp-manager/server` 行的 toolLoading（Issue #113）。
+   * 避免调用 `configEditor.configuration()` 触发全盘 bundle/profile/home YAML 同步解析与 structuredClone。
+   */
+  private readServerRowLoadingModesInMemory(): { known: boolean; modes: Map<string, McpToolLoading> } {
+    const modes = new Map<string, McpToolLoading>();
+    const editor = this.configEditorService();
+    let editorEntries: any[] | undefined;
+    if (editor !== undefined && typeof editor.entries === "function") {
+      try {
+        const listed = editor.entries();
+        if (Array.isArray(listed)) editorEntries = listed;
+      } catch {
+        editorEntries = undefined;
+      }
+    }
+
+    const seenEntries = new Set<any>();
+    let foundServerRow = false;
+    const scan = (entries: any[]) => {
+      for (const entry of entries) {
+        if (entry === null || typeof entry !== "object" || seenEntries.has(entry)) continue;
+        seenEntries.add(entry);
+        const opts = entry?.options;
+        if (opts?.name !== MANAGER_SERVER_PLUGIN_NAME) continue;
+        foundServerRow = true;
+        const id =
+          typeof opts?.id === "string" && opts.id !== ""
+            ? opts.id
+            : typeof entry?.id === "string"
+              ? entry.id
+              : "";
+        if (id === "") continue;
+        const effective = asRecord(entry?.fiber?.effectiveConfig);
+        const raw = asRecord(opts?.config);
+        const serverName = serverNameFromServerRow(id, effective ?? raw ?? {});
+        const loading = effective?.toolLoading ?? raw?.toolLoading;
+        modes.set(serverName, loading === "on-demand" ? "on-demand" : "eager");
+      }
+    };
+
+    if (editorEntries !== undefined) scan(editorEntries);
+    scan(loaderEntries(this.ctx));
+
+    // 真实 DSH（0.2.2 / 0.2.3 / 0.3.0+）的 ConfigEditor 均提供纯内存 entries()，
+    // 无 configEditor.configuration() 时也不存在未覆盖行；仅在只模拟了 configuration() 的测试替身中回退。
+    const known =
+      editorEntries !== undefined ||
+      foundServerRow ||
+      editor === undefined ||
+      typeof editor.configuration !== "function";
+    return { known, modes };
+  }
+
+  /**
+   * 纯内存读取 `dsh-mcp-manager` 的 config.servers 与 registrations（Issue #113）。
+   * 避免在 `tools/change` 同步热路径里调用 `settings.describe()` 触发全量表单投影与二次磁盘读取。
+   */
+  private readManagerEntriesInMemory(): Record<string, ManagerEntry> | undefined {
+    const collectRecords = (raw: unknown): Record<string, ManagerEntry> | undefined => {
+      const rec = asRecord(raw);
+      if (rec === undefined) return undefined;
+      const out: Record<string, ManagerEntry> = {};
+      for (const [k, v] of Object.entries(rec)) {
+        const entry = asRecord(v);
+        if (entry !== undefined) out[k] = entry;
+      }
+      return out;
+    };
+
+    const manager = this.mcpManagerService();
+    if (manager !== undefined) {
+      try {
+        if (typeof manager.entries === "function") {
+          const out = collectRecords(manager.entries());
+          if (out !== undefined) return out;
+        }
+      } catch {
+        // fall through
+      }
+      try {
+        const serversField = manager.config?.servers;
+        const resolved = typeof serversField?.get === "function" ? serversField.get() : serversField;
+        const out = collectRecords(resolved);
+        if (out !== undefined) return out;
+      } catch {
+        // fall through
+      }
+    }
+
+    for (const entry of loaderEntries(this.ctx)) {
+      const pluginName = entry?.options?.name ?? entry?.name;
+      if (pluginName !== MANAGER_PLUGIN_NAME) continue;
+      const effectiveServers = entry?.fiber?.effectiveConfig?.servers;
+      const resolvedEffective =
+        typeof effectiveServers?.get === "function" ? effectiveServers.get() : effectiveServers;
+      const out = collectRecords(resolvedEffective) ?? collectRecords(entry?.options?.config?.servers);
+      if (out !== undefined) return out;
+    }
+
+    return undefined;
+  }
+
   /** 返回所有 manager 服务器的 toolLoading 模式映射，供 ToolFilterController 识别 on-demand。 */
   serverLoadingMap(): Map<string, McpToolLoading> {
     const out = new Map<string, McpToolLoading>();
-    for (const row of this.serverRows()) {
-      out.set(row.serverName, row.config.toolLoading === "on-demand" ? "on-demand" : "eager");
+    const rowModes = this.readServerRowLoadingModesInMemory();
+    if (rowModes.known) {
+      for (const [name, mode] of rowModes.modes) out.set(name, mode);
+    } else {
+      for (const row of this.serverRows()) {
+        out.set(row.serverName, row.config.toolLoading === "on-demand" ? "on-demand" : "eager");
+      }
     }
-    const snap = this.snapshot();
-    if (snap !== undefined) {
-      for (const [name, entry] of Object.entries(snap.entries)) {
+
+    const memEntries = this.readManagerEntriesInMemory();
+    if (memEntries !== undefined) {
+      for (const [name, entry] of Object.entries(memEntries)) {
         if (!out.has(name)) {
           out.set(name, entry.toolLoading === "on-demand" ? "on-demand" : "eager");
         }
       }
+    } else {
+      const snap = this.snapshot();
+      if (snap !== undefined) {
+        for (const [name, entry] of Object.entries(snap.entries)) {
+          if (!out.has(name)) {
+            out.set(name, entry.toolLoading === "on-demand" ? "on-demand" : "eager");
+          }
+        }
+      }
     }
+
     for (const [name, item] of this.runtimeMap()) {
       if (item.configured && !out.has(name)) {
         out.set(name, detectOnDemandTool(this.ctx, name) ? "on-demand" : "eager");

@@ -266,6 +266,9 @@ dsh plugin --profile web remove dsh-skill-mcp-panel
 
 只列**会改变使用方式**的版本要点；完整改动见 [Releases](https://github.com/Fishquito7/dsh-skill-mcp-panel/releases)。
 
+- **v2.4.3** —— **修复 dshmarket 挂载报 `.dsh-market\cordis.patch.yml ENOENT`（`#114`）+ 优化新建会话 `tools/change → syncAll` 卡顿（`#113`）**：
+  - **Profile `cordis.patch.yml` 定位与空文件容错（#114，感谢 [@ViCrack](https://github.com/ViCrack) 反馈与定位）**：`ClientSource.profilePatchPath()` 优先读取宿主 `profileContext.patchPath` → `configEditor.documentPath` → `profileContext.dir`，不再被 `dshmarket` 通过 `.dsh-market/hot-1.yml` overlay 挂载时的 `ctx.baseUrl` 带偏；尚未创建 `cordis.patch.yml`（`ENOENT`）的干净 Profile 按空配置层处理而非报错，同时 YAML 损坏等非 `ENOENT` 错误仍正常告警。
+  - **新建会话与 `tools/change` 同步性能大幅优化（#113，感谢 [@caiqy](https://github.com/caiqy) 详尽的 CPU Profile 分析与复测建议）**：`ToolFilterController` 在单轮 `syncAll()` / `reapply()` 内跨全部已挂载 Agent 共享一次服务器加载模式快照（不跨事件缓存，解析抛错不缓存），并在自身 `restrict()` / `undo()` / 挂载期间置位重入守卫消除新会话挂载时的反向扇出重刷；`ManagerSource.serverLoadingMap()` 新增纯内存快路径（优先读 `configEditor.entries()`、`mcpManager.entries()` 与 `loader.entries()`），避免在同步热路径中触发 `configEditor.configuration()` 与 `settings.describe()` 的全盘 YAML 解析与深拷贝。
 - **v2.4.2** —— **同步 DSH `0.3.0` 官方连接器（`#110`）+ 修复 `0.3.0` 工具注册表与 `on-demand` 识别（`#111`）**：
   - **官方连接器 `@deepseek-ai/dsh-mcp-manager/server` 双向同步（#110）**：完整识别并管理 DSH `0.3.0+` 官方连接器写入的 `@deepseek-ai/dsh-mcp-manager/server` 行（含已停用、启动失败与 bundle/全局层继承行，且不再在插件只读区重复出现）；在 DSH `0.3.0+` 宿主下新建 MCP 默认写入官方连接器行格式（`id: mcp-server-<name>`，不含 `enabled`），与官方「连接器」页完全互通；支持将旧版 `dsh-mcp-client` 行与 `config.servers` 条目一键迁移/同步为官方连接器行（失败自动回滚不丢配置）；离线 CLI `dsh-panel mcp list` 同步支持展示连接器行。
   - **DSH `0.3.0` `ctx.tools.getAll()` 兼容修复（#111）**：适配 DSH `0.3.0` 移除 `ctx.tools.view()` / `ctx.tools.schemas()` 的接口变更，修复 `on-demand` 工具加载模式误显示为 Eager、工具数/「工具权限」页签为空以及 `ToolFilterController` 在 `0.3.0` 上失效的问题（`0.3.0+` 支持冷启动即刻 fail-closed 限制 `load_tools`）。

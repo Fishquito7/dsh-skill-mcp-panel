@@ -135,6 +135,12 @@ export class McpManagerGateway extends TypertRemoteService {
   }
 
   dshHomeOf(): string {
+    try {
+      const profileHome = typeof this.C?.get === "function" ? this.C.get("profileContext")?.home : undefined;
+      if (typeof profileHome === "string" && profileHome.trim() !== "") return profileHome;
+    } catch {
+      // fall back to resolveDshHome()
+    }
     return resolveDshHome();
   }
 

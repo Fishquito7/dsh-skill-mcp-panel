@@ -83,7 +83,21 @@ function rowServerName(row: PatchRow): string | undefined {
 }
 
 async function readRows(profile: string) {
-  return readPatchRows(profilePatchPath(profile));
+  const path = profilePatchPath(profile);
+  try {
+    return await readPatchRows(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return {
+        path,
+        raw: "",
+        managed: [] as PatchRow[],
+        all: [] as PatchRow[],
+        foreign: { entries: [] as { id?: string; name?: string; managed: boolean }[] }
+      };
+    }
+    throw error;
+  }
 }
 
 async function readHomeRowsIfPresent(profile: string) {

@@ -426,6 +426,184 @@ try {
     assert.deepEqual(odApplied.get("od-main") ?? [], [], "会话级放行 load_tools 应放行主代理");
     odController.dispose();
     pass("on-demand servers escalate denies to load_tools, handle cold-boot fail-closed, and respect explicit loader allows (#105)");
+
+    // 7. #113：单轮 syncAll() / reapply() 跨 N 个 Agent 只解析一次服务器加载模式；新 Agent 挂载不扇出重刷旧 Agent；
+    //    跨轮模式切换即时生效；首次解析抛错时同轮后续 Agent 可重试；异步挂载不复用过期 batch 且不扇出。
+    {
+      const N = 12;
+      const bListeners = new Map();
+      const bAgents = [];
+      const bApplied = new Map();
+      const bKnown = new Set(["mcp__srv__a", "mcp__srv__b"]);
+      let resolverCalls = 0;
+      let viewCalls = 0;
+      let restrictCalls = 0;
+      let failOnce = false;
+      let currentModes = new Map([["srv", "eager"]]);
+
+      const emitChange = () => {
+        for (const fn of [...(bListeners.get("tools/change") ?? [])]) fn();
+      };
+
+      const bCtx = {
+        on(ev, fn) {
+          if (!bListeners.has(ev)) bListeners.set(ev, new Set());
+          bListeners.get(ev).add(fn);
+          return () => bListeners.get(ev)?.delete(fn);
+        },
+        get(name) {
+          return name === "agents" ? { list: () => bAgents } : undefined;
+        }
+      };
+
+      const makeBatchAgent = (id, mode = "view", asyncApply = false) => ({
+        id,
+        session: { header: { id: "sess-" + id } },
+        ctx: {
+          plugin(p) {
+            const undos = [];
+            const cleanups = [];
+            const c = {
+              tools:
+                mode === "getAll"
+                  ? {
+                      getAll: () => {
+                        viewCalls += 1;
+                        return [...bKnown].map((name) => ({ name }));
+                      },
+                      restrict({ deny }) {
+                        restrictCalls += 1;
+                        bApplied.set(id, [...deny].sort());
+                        emitChange();
+                        let undone = false;
+                        const undo = () => {
+                          if (undone) return;
+                          undone = true;
+                          bApplied.set(id, []);
+                          emitChange();
+                        };
+                        undos.push(undo);
+                        return undo;
+                      }
+                    }
+                  : {
+                      view: () => {
+                        viewCalls += 1;
+                        return { restrictableNames: new Set(bKnown) };
+                      },
+                      restrict({ deny }) {
+                        restrictCalls += 1;
+                        bApplied.set(id, [...deny].sort());
+                        emitChange();
+                        let undone = false;
+                        const undo = () => {
+                          if (undone) return;
+                          undone = true;
+                          bApplied.set(id, []);
+                          emitChange();
+                        };
+                        undos.push(undo);
+                        return undo;
+                      }
+                    },
+              effect(fn) {
+                cleanups.push(fn());
+                return () => {};
+              }
+            };
+            if (asyncApply) queueMicrotask(() => p.apply(c));
+            else p.apply(c);
+            return {
+              dispose() {
+                for (const u of undos.reverse()) u();
+                for (const cl of cleanups.reverse()) cl?.();
+              }
+            };
+          }
+        }
+      });
+
+      const ctrl = attachToolFilter(bCtx, ["mcp__srv__a"], {
+        getServerLoadingModes: () => {
+          resolverCalls += 1;
+          if (failOnce) {
+            failOnce = false;
+            throw new Error("transient resolver error");
+          }
+          return currentModes;
+        }
+      });
+
+      // 7a. 依次挂载 12 个 Agent（模拟不断新建会话）：每次 restrict 同步 emit tools/change 不得扇出重刷已挂载 Agent
+      for (let i = 0; i < N; i += 1) {
+        const ag = makeBatchAgent("batch-" + i, i % 2 === 0 ? "view" : "getAll");
+        bAgents.push(ag);
+        ctrl.applyTo(ag);
+      }
+      assert.equal(ctrl.activeCount(), N);
+      assert.equal(resolverCalls, N, "依次挂载 12 个 Agent 最多解析 12 次（旧版为 78 次），实际 " + resolverCalls);
+      assert.equal(viewCalls, N, "依次挂载 12 个 Agent 每个仅读一次工具表，实际 " + viewCalls);
+      assert.equal(restrictCalls, N);
+
+      // 7b. 单次外部 tools/change -> syncAll()：12 个 Agent 共享 1 次模式解析，各读 1 次工具表，签名未变不重施
+      resolverCalls = 0;
+      viewCalls = 0;
+      restrictCalls = 0;
+      emitChange();
+      assert.equal(resolverCalls, 1, "单次 syncAll() 跨 12 个 Agent 必须只解析 1 次加载模式，实际 " + resolverCalls);
+      assert.equal(viewCalls, N, "每个 Agent 仍独立检查各自工具视图");
+      assert.equal(restrictCalls, 0, "禁用集未变化时不得重复调用 restrict()");
+
+      // 7c. 下一轮切换 eager -> on-demand（并注册 load_tools），下一次 tools/change 必须立即读取新模式并收口到 load_tools
+      bKnown.add("mcp__srv__load_tools");
+      currentModes = new Map([["srv", "on-demand"]]);
+      resolverCalls = 0;
+      emitChange();
+      assert.equal(resolverCalls, 1, "模式切换后的 syncAll() 仍只解析 1 次");
+      for (let i = 0; i < N; i += 1) {
+        assert.deepEqual(
+          bApplied.get("batch-" + i),
+          ["mcp__srv__a", "mcp__srv__load_tools"].filter((n) => bKnown.has(n) && (n === "mcp__srv__a")),
+          "当精确工具名已在已知表里时优先精确禁用；先移除具体工具再测收口"
+        );
+      }
+      bKnown.delete("mcp__srv__a");
+      resolverCalls = 0;
+      emitChange();
+      assert.equal(resolverCalls, 1);
+      for (let i = 0; i < N; i += 1) {
+        assert.deepEqual(bApplied.get("batch-" + i), ["mcp__srv__load_tools"], "on-demand 收口必须在下一轮即时生效");
+      }
+
+      // 7d. 首次解析抛错时不缓存 undefined，同轮后续 Agent 会重试并成功共享该轮有效结果
+      currentModes = new Map([["srv", "eager"]]);
+      bKnown.add("mcp__srv__a");
+      bKnown.delete("mcp__srv__load_tools");
+      failOnce = true;
+      resolverCalls = 0;
+      emitChange();
+      assert.equal(resolverCalls, 2, "首次抛错后仅同轮第 2 个 Agent 重试一次，其余 10 个复用成功结果，实际 " + resolverCalls);
+      assert.deepEqual(bApplied.get("batch-1"), ["mcp__srv__a"]);
+
+      // 7e. reapply()（如 setDeny / setPolicy）跨 12 个 Agent 也只解析 1 次模式
+      resolverCalls = 0;
+      ctrl.setDeny(["mcp__srv__a", "mcp__srv__b"]);
+      assert.equal(resolverCalls, 1, "reapply() 跨 12 个 Agent 必须只解析 1 次加载模式，实际 " + resolverCalls);
+
+      // 7f. 异步 Cordis 挂载：apply 在微任务执行时不得复用已结束 batch，且其 restrict() 不得扇出重刷旧 Agent
+      const asyncAg = makeBatchAgent("batch-async", "getAll", true);
+      bAgents.push(asyncAg);
+      resolverCalls = 0;
+      viewCalls = 0;
+      ctrl.applyTo(asyncAg);
+      await new Promise((r) => queueMicrotask(r));
+      assert.equal(resolverCalls, 1, "异步挂载应只解析自身 1 次且不触发旧 12 个 Agent 扇出，实际 " + resolverCalls);
+      assert.equal(viewCalls, 1, "异步挂载不得扇出读取旧 Agent 的工具表，实际 " + viewCalls);
+
+      ctrl.dispose();
+      assert.equal(bListeners.get("tools/change")?.size ?? 0, 0);
+      pass("ToolFilterController shares server modes per syncAll/reapply batch and prevents mount fan-out (#113)");
+    }
   }
 } finally {
   await rm(dir, { recursive: true, force: true });

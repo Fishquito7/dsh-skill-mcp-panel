@@ -35,6 +35,11 @@ const MCP_TOOL_NAME_RE = /^mcp__([A-Za-z0-9_-]{1,32})__(.+)$/;
 
 export type McpToolLoadingMode = "eager" | "on-demand";
 export type ServerLoadingResolver = () => ReadonlyMap<string, McpToolLoadingMode>;
+/** 单轮同步/重算批次内的共享上下文：只在同一轮同步执行期间复用一次服务器加载模式，防止 N 个 Agent 重复解析配置（Issue #113）。 */
+type ToolFilterSyncBatch = {
+  active: boolean;
+  modes?: ReadonlyMap<string, McpToolLoadingMode>;
+};
 
 export interface ToolFilterRoles {
   subagentAllow: string[];
@@ -458,7 +463,10 @@ function debugOf(ctx: any, message: string): void {
 /** 一个 agent 上挂着的过滤插件：纤维 + 重新施加 / 切换限制集合的回调。 */
 interface MountedFilter {
   fiber: any;
-  holder: { sync: () => void; setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => void };
+  holder: {
+    sync: (batch?: ToolFilterSyncBatch) => void;
+    setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>, batch?: ToolFilterSyncBatch) => void;
+  };
 }
 
 export interface ToolFilterControllerOptions {
@@ -544,12 +552,22 @@ export class ToolFilterController {
 
   pluginFor(
     initialDeny: string[],
-    initialAllowedLoaders?: ReadonlySet<string>
-  ): { plugin: any; holder: { sync: () => void; setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => void } } {
+    initialAllowedLoaders?: ReadonlySet<string>,
+    initialBatch?: ToolFilterSyncBatch
+  ): {
+    plugin: any;
+    holder: {
+      sync: (batch?: ToolFilterSyncBatch) => void;
+      setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>, batch?: ToolFilterSyncBatch) => void;
+    };
+  } {
     const controller = this;
     let activeDeny = initialDeny.slice();
     let activeAllowedLoaders: ReadonlySet<string> | undefined = initialAllowedLoaders;
-    const holder: { sync: () => void; setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => void } = {
+    const holder: {
+      sync: (batch?: ToolFilterSyncBatch) => void;
+      setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>, batch?: ToolFilterSyncBatch) => void;
+    } = {
       sync: () => {},
       setDeny: (next: string[], allowedLoaders?: ReadonlySet<string>) => {
         activeDeny = next.slice();
@@ -566,16 +584,16 @@ export class ToolFilterController {
           let applied: string | null = null;
           let live = true;
           let inside = false;
-          const sync = () => {
+          const sync = (batch?: ToolFilterSyncBatch) => {
             if (!live || inside) return;
             inside = true;
             try {
-              syncOnce();
+              syncOnce(batch);
             } finally {
               inside = false;
             }
           };
-          const syncOnce = () => {
+          const syncOnce = (batch?: ToolFilterSyncBatch) => {
             let known = new Set<string>();
             let acceptUnknownNames = false;
             try {
@@ -598,10 +616,16 @@ export class ToolFilterController {
               warnOf(c, "读取可限制工具列表失败：" + errorText(error));
               return;
             }
+            const activeBatch = batch?.active === true ? batch : undefined;
+            const modes =
+              activeDeny.length === 0
+                ? undefined
+                : (activeBatch?.modes ?? controller.currentServerModes());
+            if (activeBatch !== undefined && modes !== undefined) activeBatch.modes = modes;
             const expanded = expandDenyForOnDemand(
               activeDeny,
               known,
-              controller.currentServerModes(),
+              modes,
               activeAllowedLoaders,
               { acceptUnknownNames }
             );
@@ -609,33 +633,41 @@ export class ToolFilterController {
             const usable = expanded.usable;
             const signature = usable.join("\u0000");
             if (signature === applied) return;
-            if (undo !== undefined) {
-              try {
-                undo();
-              } catch (error) {
-                warnOf(c, "撤销上一轮限制失败：" + errorText(error));
-              }
-              undo = undefined;
-              applied = null;
-            }
-            if (usable.length === 0) {
-              applied = "";
-              return;
-            }
+            // 本插件自身的 undo() / restrict() 会同步触发根上下文的 tools/change（仅改变本 agent 私有作用域）；
+            // 置位 controller.syncing 阻止新会话挂载（含 Cordis 异步 apply）时扇出触发全部其它 agent 的 syncAll()（Issue #113）。
+            const prevSyncing = controller.syncing;
+            controller.syncing = true;
             try {
-              undo = c.tools.restrict({ deny: usable });
-              applied = signature;
-            } catch (error) {
-              warnOf(c, "施加工具限制失败：" + errorText(error));
-              undo = undefined;
-              applied = null;
+              if (undo !== undefined) {
+                try {
+                  undo();
+                } catch (error) {
+                  warnOf(c, "撤销上一轮限制失败：" + errorText(error));
+                }
+                undo = undefined;
+                applied = null;
+              }
+              if (usable.length === 0) {
+                applied = "";
+                return;
+              }
+              try {
+                undo = c.tools.restrict({ deny: usable });
+                applied = signature;
+              } catch (error) {
+                warnOf(c, "施加工具限制失败：" + errorText(error));
+                undo = undefined;
+                applied = null;
+              }
+            } finally {
+              controller.syncing = prevSyncing;
             }
           };
           holder.sync = sync;
-          holder.setDeny = (next: string[], allowedLoaders?: ReadonlySet<string>) => {
+          holder.setDeny = (next: string[], allowedLoaders?: ReadonlySet<string>, batch?: ToolFilterSyncBatch) => {
             activeDeny = next.slice();
             activeAllowedLoaders = allowedLoaders;
-            sync();
+            sync(batch);
           };
           try {
             c.effect(() => () => {
@@ -646,7 +678,7 @@ export class ToolFilterController {
           } catch {
             // 极简宿主无 effect
           }
-          sync();
+          sync(initialBatch);
         }
       }
     };
@@ -656,21 +688,23 @@ export class ToolFilterController {
   syncAll(): void {
     if (this.disposed || this.syncing) return;
     this.syncing = true;
+    const batch: ToolFilterSyncBatch = { active: true };
     try {
       for (const entry of [...this.mounted.values()]) {
         try {
-          entry.holder.sync();
+          entry.holder.sync(batch);
         } catch (error) {
           warnOf(this.ctx, "重新施加工具限制失败：" + errorText(error));
         }
       }
     } finally {
+      batch.active = false;
       this.syncing = false;
     }
   }
 
   /** 按 agent 作用域计算有效禁用集并挂载或原位更新。 */
-  applyTo(agent: any): void {
+  applyTo(agent: any, batch?: ToolFilterSyncBatch): void {
     if (this.disposed || agent === null || typeof agent !== "object") return;
     const id = typeof agent.id === "string" ? agent.id : undefined;
     if (id === undefined || this.mounting.has(id)) return;
@@ -678,18 +712,19 @@ export class ToolFilterController {
     const allowedLoaders = resolveAllowedLoaders(this.policy, this.sessionOverrides, agent);
     const mounted = this.mounted.get(id);
     if (mounted !== undefined) {
+      const prevSyncing = this.syncing;
       this.syncing = true;
       try {
         if (effective.length === 0) {
           this.mounted.delete(id);
           mounted.fiber?.dispose?.();
         } else {
-          mounted.holder.setDeny(effective, allowedLoaders);
+          mounted.holder.setDeny(effective, allowedLoaders, batch);
         }
       } catch (error) {
         warnOf(this.ctx, "更新工具限制失败（agent " + id + "）：" + errorText(error));
       } finally {
-        this.syncing = false;
+        this.syncing = prevSyncing;
       }
       return;
     }
@@ -697,13 +732,16 @@ export class ToolFilterController {
     const scopeCtx = agent.ctx;
     if (scopeCtx === undefined || typeof scopeCtx.plugin !== "function") return;
     this.mounting.add(id);
+    const prevSyncing = this.syncing;
+    this.syncing = true;
     try {
-      const { plugin, holder } = this.pluginFor(effective, allowedLoaders);
+      const { plugin, holder } = this.pluginFor(effective, allowedLoaders, batch);
       const fiber = scopeCtx.plugin(plugin);
       this.mounted.set(id, { fiber, holder });
     } catch (error) {
       warnOf(this.ctx, "挂载工具过滤插件失败（agent " + id + "）：" + errorText(error));
     } finally {
+      this.syncing = prevSyncing;
       this.mounting.delete(id);
     }
   }
@@ -711,7 +749,12 @@ export class ToolFilterController {
   /** 对全部已知 agent 重新计算并施加/更新限制。 */
   reapply(): void {
     if (this.disposed) return;
-    for (const agent of this.listAgents()) this.applyTo(agent);
+    const batch: ToolFilterSyncBatch = { active: true };
+    try {
+      for (const agent of this.listAgents()) this.applyTo(agent, batch);
+    } finally {
+      batch.active = false;
+    }
   }
 
   /** agent 销毁后清账，并在无其它同会话 agent 存活时清理会话级内存覆盖。 */
@@ -752,13 +795,19 @@ export class ToolFilterController {
   }
 
   unmountAll(): void {
-    for (const [id, entry] of [...this.mounted.entries()]) {
-      this.mounted.delete(id);
-      try {
-        entry.fiber?.dispose?.();
-      } catch (error) {
-        warnOf(this.ctx, "卸载工具过滤插件失败（agent " + id + "）：" + errorText(error));
+    const prevSyncing = this.syncing;
+    this.syncing = true;
+    try {
+      for (const [id, entry] of [...this.mounted.entries()]) {
+        this.mounted.delete(id);
+        try {
+          entry.fiber?.dispose?.();
+        } catch (error) {
+          warnOf(this.ctx, "卸载工具过滤插件失败（agent " + id + "）：" + errorText(error));
+        }
       }
+    } finally {
+      this.syncing = prevSyncing;
     }
   }
 

@@ -393,7 +393,7 @@ assert.equal(exprOnDisk.includes("\"`Bearer"), false, "expression must not degra
   });
   const testProfileDir = join(dir, "profile-ctx");
   await mkdir(testProfileDir, { recursive: true });
-  testCtx.provide("profileContext", { name: "custom-profile", dir: testProfileDir });
+  testCtx.provide("profileContext", { name: "custom-profile", dir: testProfileDir, patchPath: join(dir, "cordis.patch.yml") });
   const credGateway = new McpManagerGateway(testCtx);
   const dupTestPatch = [
     "- id: dup-bad",
@@ -773,6 +773,95 @@ assert.equal(exprOnDisk.includes("\"`Bearer"), false, "expression must not degra
   assert.match(patchAfterMig, /credentialKey: mcp-client\/legacymig/);
   gw23.dispose();
   pass("native client OAuth single-flight poll, cancel, DCR port re-registration, credentials grant, and migration work (#104)");
+
+  // 22. #114：dshmarket overlay（ctx.baseUrl 指向 .dsh-market/）下优先按 profileContext.patchPath / configEditor.documentPath / profileContext.dir 定位 cordis.patch.yml，且文件缺失（ENOENT）按空配置层而非异常展示
+  const marketProfileDir = join(dir, "market-profile");
+  const marketOverlayDir = join(marketProfileDir, ".dsh-market");
+  const marketHomeDir = join(dir, "market-home");
+  await mkdir(marketOverlayDir, { recursive: true });
+  await mkdir(marketHomeDir, { recursive: true });
+  await writeFile(join(marketProfileDir, "cordis.patch.yml"), [
+    "- id: panel-mcp-realprof",
+    "  name: '@deepseek-ai/dsh-mcp-client'",
+    "  config:",
+    "    serverName: realprof",
+    "    transport: stdio",
+    "    command: node",
+    ""
+  ].join("\n"));
+
+  // 22a. profileContext.patchPath 优先于 .dsh-market/ 的 baseUrl
+  const marketCtx = new Context();
+  marketCtx.baseUrl = pathToFileURL(marketOverlayDir).href + "/";
+  marketCtx.provide("loader", { entries: function* () {} });
+  marketCtx.provide("tools", { getAll: () => [] });
+  marketCtx.provide("profileContext", {
+    name: "desktop",
+    home: marketHomeDir,
+    dir: marketProfileDir,
+    patchPath: join(marketProfileDir, "cordis.patch.yml")
+  });
+  const marketGw = new McpManagerGateway(marketCtx);
+  assert.equal(marketGw.patchPath(), join(marketProfileDir, "cordis.patch.yml"));
+  const marketList = await marketGw.list();
+  assert.equal(marketList.patch.ok, true);
+  assert.equal(marketList.patch.error, null);
+  assert.equal(marketList.servers.some((s) => s.serverName === "realprof"), true);
+  marketGw.dispose();
+
+  // 22b. 无 patchPath 时回退 configEditor.documentPath，再回退 profileContext.dir
+  const editorDocCtx = new Context();
+  editorDocCtx.baseUrl = pathToFileURL(marketOverlayDir).href + "/";
+  editorDocCtx.provide("loader", { entries: function* () {} });
+  editorDocCtx.provide("tools", { getAll: () => [] });
+  editorDocCtx.provide("configEditor", { documentPath: join(marketProfileDir, "cordis.patch.yml") });
+  const editorDocGw = new McpManagerGateway(editorDocCtx);
+  assert.equal(editorDocGw.patchPath(), join(marketProfileDir, "cordis.patch.yml"));
+  assert.equal((await editorDocGw.list()).patch.ok, true);
+  editorDocGw.dispose();
+
+  const dirOnlyCtx = new Context();
+  dirOnlyCtx.baseUrl = pathToFileURL(marketOverlayDir).href + "/";
+  dirOnlyCtx.provide("loader", { entries: function* () {} });
+  dirOnlyCtx.provide("tools", { getAll: () => [] });
+  dirOnlyCtx.provide("profileContext", { name: "desktop", dir: marketProfileDir });
+  const dirOnlyGw = new McpManagerGateway(dirOnlyCtx);
+  assert.equal(dirOnlyGw.patchPath(), join(marketProfileDir, "cordis.patch.yml"));
+  assert.equal((await dirOnlyGw.list()).servers.some((s) => s.serverName === "realprof"), true);
+  dirOnlyGw.dispose();
+
+  // 22c. 全新 profile 尚无 cordis.patch.yml（ENOENT）时 list() 返回 patch.ok=true 且空列表，首次写入自动创建；YAML 损坏时仍报 patch.ok=false
+  const freshProfileDir = join(dir, "fresh-profile");
+  await mkdir(freshProfileDir, { recursive: true });
+  const freshCtx = new Context();
+  freshCtx.baseUrl = pathToFileURL(marketOverlayDir).href + "/";
+  freshCtx.provide("loader", { entries: function* () {} });
+  freshCtx.provide("tools", { getAll: () => [] });
+  freshCtx.provide("profileContext", {
+    name: "fresh",
+    home: marketHomeDir,
+    dir: freshProfileDir,
+    patchPath: join(freshProfileDir, "cordis.patch.yml")
+  });
+  const freshGw = new McpManagerGateway(freshCtx);
+  const freshList = await freshGw.list();
+  assert.equal(freshList.patch.ok, true, "缺失 cordis.patch.yml 不应报异常");
+  assert.equal(freshList.patch.error, null);
+  assert.equal(freshList.servers.length, 0);
+  const createdFirst = await freshGw.save({
+    targetSource: "client",
+    input: { serverName: "firstsrv", transport: "stdio", command: "node" },
+    enabled: false
+  });
+  assert.equal(createdFirst.server.serverName, "firstsrv");
+  assert.equal(existsSync(join(freshProfileDir, "cordis.patch.yml")), true);
+  // 损坏 YAML 必须继续报 patch.ok = false
+  await writeFile(join(freshProfileDir, "cordis.patch.yml"), "broken: [yaml\n");
+  const brokenFresh = await freshGw.list();
+  assert.equal(brokenFresh.patch.ok, false, "YAML 语法错误仍必须暴露 patch.ok=false");
+  assert.ok(brokenFresh.patch.error);
+  freshGw.dispose();
+  pass("profilePatchPath resolves via profileContext/configEditor under .dsh-market overlay and treats missing patch as empty (#114)");
 
 } finally {
   await rm(dir, { recursive: true, force: true });
