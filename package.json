@@ -38,7 +38,7 @@
       "patch": "./cordis.patch.yml"
     }
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "publishConfig": {
     "access": "public"
   },

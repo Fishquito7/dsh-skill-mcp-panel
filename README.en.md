@@ -8,7 +8,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/dsh-skill-mcp-panel?color=cb3837&label=downloads)](https://www.npmjs.com/package/dsh-skill-mcp-panel)
 [![GitHub release](https://img.shields.io/github/v/release/Fishquito7/dsh-skill-mcp-panel?color=2ea043&label=release)](https://github.com/Fishquito7/dsh-skill-mcp-panel/releases)
 [![DSH](https://img.shields.io/badge/DSH-0.2.x-4c6ef5)](https://github.com/Fishquito7/dsh-skill-mcp-panel)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![license](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)](LICENSE)
 
 [English](README.en.md) · [简体中文](README.md)
 
@@ -304,4 +304,4 @@ Only version notes that **change how you use the plugin**; see [Releases](https:
 
 ## License
 
-MIT
+[MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`)
