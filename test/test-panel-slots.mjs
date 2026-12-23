@@ -13,7 +13,8 @@
  *   1. 用桩 __ModuleLoader__ 捕获 factory，再用桩 require 喂 react 三件套；
  *   2. 用桩 ctx 执行 apply()，收集全部 ctx.slots.register 调用；
  *   3. 断言侧栏行 id/order/label、主区 key、页签行为与 settings.section 已消失；
- *   4. 断言字形组件渲染出的 class 与尺寸，以及样式表里蒙版图像仍在。
+ *   4. 断言字形组件渲染出真实 SVG（路径取自随包图标资产）及正确尺寸，
+ *      避免退回 CSS mask span 而绕过宿主/主题对 panel-row svg 的尺寸与悬停规则。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -171,16 +172,30 @@ const renderGlyph = (row, ownerProps) => {
   return element.type(element.props);
 };
 
-check("the row renders its glyph at the requested size", () => {
+check("the row renders a real inline SVG glyph at the requested size", () => {
   const icon = renderGlyph(rows[0], { size: 18, active: true });
-  assert.equal(icon.type, "span");
+  assert.equal(icon.type, "svg", "glyph must be a real <svg>, not a masked span");
   assert.equal(icon.props.className, "SKV_panelIcon SKV_panelIconMerged");
-  // 展开成宿主侧对象：vm 沙箱里造的对象原型不同，直接 deepEqual 会被判为不等价。
-  assert.deepEqual({ ...icon.props.style }, { width: 18, height: 18 });
+  assert.equal(icon.props.width, 18);
+  assert.equal(icon.props.height, 18);
+  assert.equal(icon.props.viewBox, "0 0 48 48");
+  assert.equal(icon.props.fill, "none");
+  assert.equal(icon.props.stroke, "currentColor");
+  assert.equal(icon.props.strokeWidth, 3);
+  assert.equal(icon.props["aria-hidden"], "true");
+  assert.equal(icon.props.focusable, "false");
+  // 图形必须与 assets/skill-mcp-icon.svg 里的路径逐条一致：换图标时两边一起改。
+  const asset = readFileSync(new URL("../assets/skill-mcp-icon.svg", import.meta.url), "utf8");
+  const expectedPaths = [...asset.matchAll(/<path\b[^>]*\bd="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(expectedPaths.length, 3, "the icon asset should carry three strokes");
+  // vm 沙箱里生成的数组原型不同，展开到宿主 realm 后再比较。
+  assert.deepEqual([...icon.props.children.map((child) => child.props.d)], expectedPaths, "inline SVG paths must match the shipped icon asset");
 });
 
 check("glyph falls back to 16px when the host omits size", () => {
-  assert.deepEqual({ ...renderGlyph(rows[0], {}).props.style }, { width: 16, height: 16 });
+  const icon = renderGlyph(rows[0], {});
+  assert.equal(icon.props.width, 16);
+  assert.equal(icon.props.height, 16);
 });
 
 // 宿主把「槽位 owner props + 标准 props + inject face」合成后交给页面组件。
@@ -365,22 +380,12 @@ check("the MCP panel carries a how-it-works button that toggles the doc block", 
   assert.equal(text.includes("原文"), false, "doc must no longer use the old 原文 wording");
   storedTab = null;
 });
-check("the merged panel icon is the shipped SVG, and tab/dark-theme styles survive", () => {
+check("the merged panel icon is a real SVG without a mask rule, and tab/dark-theme styles survive", () => {
   const css = styleTags.map((tag) => String(tag.textContent ?? "")).join("\n");
-  const iconRule = css.slice(css.indexOf(".SKV_panelIconMerged"), css.indexOf(".SKV_panelIconMerged") + 2000);
-  assert.ok(iconRule.length > 0, "merged icon rule missing from the injected CSS");
-  assert.ok(css.includes(".SKV_panelIcon{flex:none;display:inline-block;background-color:currentColor}"), "icon must paint with currentColor");
-  assert.ok(iconRule.includes("-webkit-mask:url(\"data:image/svg+xml;utf8,<svg "), "webkit mask missing");
-  assert.ok(iconRule.includes(";mask:url(\"data:image/svg+xml;utf8,<svg "), "standard mask missing (non-webkit engines)");
-  assert.ok(iconRule.includes("center/contain no-repeat"), "mask must be sized to the row");
-  // 图形必须与 assets/skill-mcp-icon.svg 里的路径逐条一致：换图标时两边一起改，别让 CSS 里留下旧图。
-  const drawingPaths = (text) => (text.match(/d='([^']+)'|d="([^"]+)"/g) || []).map((item) => item.slice(3, -1));
-  const asset = readFileSync(new URL("../assets/skill-mcp-icon.svg", import.meta.url), "utf8");
-  const fromAsset = drawingPaths(asset);
-  assert.equal(fromAsset.length, 3, "the icon asset should carry three strokes");
-  assert.deepEqual([...new Set(drawingPaths(iconRule))], fromAsset, "injected icon must match assets/skill-mcp-icon.svg");
-  assert.equal(drawingPaths(iconRule).length, 6, "the SVG must be inlined for both mask declarations");
-  assert.equal(/metadata|c2pa/i.test(asset + iconRule), false, "C2PA metadata must not ship");
+  assert.ok(css.includes(".SKV_panelIcon{display:block;flex:none}"), "SVG glyph should keep only its own box sizing in injected CSS");
+  assert.equal(css.includes("SKV_panelIconMerged"), false, "old CSS mask rule must be removed so host/theme rules size the real svg");
+  assert.equal(css.includes("M12 5H28L38 15V41"), false, "inline SVG paths must live in markup, not in a CSS mask");
+  assert.equal(/metadata|c2pa/i.test(css), false, "C2PA metadata must not ship");
   for (const dead of ["SKV_panelIconSkills", "SKV_panelIconMcp", "base64,iVBOR"]) {
     assert.equal(css.includes(dead), false, "dead per-panel icon left behind: " + dead);
   }
