@@ -78,7 +78,12 @@ try {
     const ctx = new Context();
     ctx.provide("systemPrompt", { section: () => () => {}, tools: () => () => {} });
     ctx.plugin(ToolRuntime, {});
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (existsSync(join(hostRoot, "dsh-tool-registry-native"))) {
+      const nativeMod = await loadHost("dsh-tool-registry-native");
+      const nativePlugin = nativeMod.default ?? nativeMod;
+      ctx.plugin(nativePlugin, {});
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40));
     const tools = ctx.get("tools");
     assert.notEqual(tools, undefined, "宿主工具注册表必须挂上");
 
@@ -92,7 +97,11 @@ try {
     for (const name of ["mcp__demo__alpha", "mcp__demo__beta", "mcp__demo__gamma"]) tools.register(definition(name));
 
     const visible = (key) =>
-      (typeof tools.schemas === "function" ? [...tools.schemas(key)] : [...tools.wireSchemas(key).schemas])
+      (typeof tools.getAll === "function"
+        ? [...tools.getAll(key)]
+        : typeof tools.schemas === "function"
+          ? [...tools.schemas(key)]
+          : [...tools.wireSchemas(key).schemas])
         .map((schema) => schema.name)
         .sort();
     const preset = createScope(ctx, Symbol("preset-fixture"));

@@ -121,7 +121,7 @@ DSH 插件：把**技能**与 **MCP 服务器**的管理搬进 DSH Web 的主页
 
 ### DSH 版本兼容
 
-支持 **DSH `0.2.x` 与 `0.3.x`**（peer 声明 `^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-0 || ^0.3.1-0 || ^0.3.2-0 || ^0.3.3-0`，同时覆盖 `0.2.0-rc` / `0.2.1-*` / `0.2.2-*` / `0.2.3-alpha/rc` / `0.3.x-alpha/rc` 与正式版；`@deepseek-ai/cordis` 同步放宽至 `^4.0.1 || ^4.2.0-0`）。DSH 会在安装时和 profile 启动时校验这条声明，不满足就拒绝加载并打印精确豁免命令——不会静默崩。
+支持 **DSH `0.2.x`、`0.3.x` 与 `0.4.x`**（peer 声明 `^0.2.0-rc.1 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-0 || ^0.3.1-0 || ^0.3.2-0 || ^0.3.3-0 || ^0.4.0-0 || ^0.4.1-0 || ^0.4.2-0 || ^0.4.3-0`，同时覆盖 `0.2.x` / `0.3.x` / `0.4.x` 的 alpha/rc 预发布与正式版；`@deepseek-ai/cordis` 同步放宽至 `^4.0.1 || ^4.2.0-0 || ^4.2.1-0 || ^4.2.2-0 || ^4.2.3-0`）。DSH 会在安装时和 profile 启动时校验这条声明，不满足就拒绝加载并打印精确豁免命令——不会静默崩。
 
 确需在老宿主上使用，用宿主打印的精确版本豁免：
 
@@ -266,6 +266,9 @@ dsh plugin --profile web remove dsh-skill-mcp-panel
 
 只列**会改变使用方式**的版本要点；完整改动见 [Releases](https://github.com/Fishquito7/dsh-skill-mcp-panel/releases)。
 
+- **v2.4.4** —— **兼容 DSH `0.4.x`（`0.4.0-alpha.1`）+ 侧栏图标改用内联 SVG**：
+  - **DSH `0.4.x` 版本声明对齐**：`@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-typert-protocol` 的 peer 范围追加 `^0.4.0-0 || ^0.4.1-0 || ^0.4.2-0 || ^0.4.3-0`（上界保持 `<0.5.0-0`），同步将 `@deepseek-ai/cordis` 放宽至 `^4.0.1 || ^4.2.0-0 || ^4.2.1-0 || ^4.2.2-0 || ^4.2.3-0`，在严格 pnpm semver 与 DSH 兼容闸门下完整覆盖 `0.4.0-alpha.1`、`cordis@4.2.2-alpha.3` 及后续 `0.4.x` 预发布与正式版。
+  - **侧栏 Skill / MCP 图标改用内联 SVG（PR [#116](https://github.com/Fishquito7/dsh-skill-mcp-panel/pull/116)，感谢 [@Rim-World](https://github.com/Rim-World)）**：`PanelGlyph` 由 CSS `mask` `<span>` 改为与宿主一致的内联 `<svg viewBox="0 0 48 48">`（三条 `<path>` 与随包 `assets/skill-mcp-icon.svg` 严格一致），移除旧蒙版样式，恢复与其他官方/社区侧栏入口的尺寸、文字对齐、侧栏编辑弹窗图标复用及主题悬停旋转动效。
 - **v2.4.3** —— **修复 dshmarket 挂载报 `.dsh-market\cordis.patch.yml ENOENT`（`#114`）+ 优化新建会话 `tools/change → syncAll` 卡顿（`#113`）**：
   - **Profile `cordis.patch.yml` 定位与空文件容错（#114，感谢 [@ViCrack](https://github.com/ViCrack) 反馈与定位）**：`ClientSource.profilePatchPath()` 优先读取宿主 `profileContext.patchPath` → `configEditor.documentPath` → `profileContext.dir`，不再被 `dshmarket` 通过 `.dsh-market/hot-1.yml` overlay 挂载时的 `ctx.baseUrl` 带偏；尚未创建 `cordis.patch.yml`（`ENOENT`）的干净 Profile 按空配置层处理而非报错，同时 YAML 损坏等非 `ENOENT` 错误仍正常告警。
   - **新建会话与 `tools/change` 同步性能大幅优化（#113，感谢 [@caiqy](https://github.com/caiqy) 详尽的 CPU Profile 分析与复测建议）**：`ToolFilterController` 在单轮 `syncAll()` / `reapply()` 内跨全部已挂载 Agent 共享一次服务器加载模式快照（不跨事件缓存，解析抛错不缓存），并在自身 `restrict()` / `undo()` / 挂载期间置位重入守卫消除新会话挂载时的反向扇出重刷；`ManagerSource.serverLoadingMap()` 新增纯内存快路径（优先读 `configEditor.entries()`、`mcpManager.entries()` 与 `loader.entries()`），避免在同步热路径中触发 `configEditor.configuration()` 与 `settings.describe()` 的全盘 YAML 解析与深拷贝。
